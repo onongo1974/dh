@@ -1,0 +1,89 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project TeslaCluster.xcodeproj \
+            -scheme TeslaCluster
+
+      - name: Build unsigned .app
+        run: |
+          xcodebuild build \
+            -project TeslaCluster.xcodeproj \
+            -scheme TeslaCluster \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            ONLY_ACTIVE_ARCH=NO
+
+      - name: Package unsigned .ipa
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          echo "APP_PATH=$APP_PATH"
+          test -n "$APP_PATH"
+          rm -rf Payload TeslaCluster.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -y TeslaCluster.ipa Payload
+          ls -lh TeslaCluster.ipa
+          unzip -l TeslaCluster.ipa | head -n 20
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TeslaCluster-ipa
+          path: TeslaCluster.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          TITLE="TeslaCluster IPA (build #${GITHUB_RUN_NUMBER})"
+          NOTES="무서명 .ipa 파일 (SideStore 설치용). 커밋 ${GITHUB_SHA:0:7}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" TeslaCluster.ipa --clobber || echo "::warning::release upload failed — use the Actions artifact"
+          elif gh release create "$TAG" TeslaCluster.ipa \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES"; then
+            echo "Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          else
+            echo "::warning::Could not create a release (token may lack contents:write). Download TeslaCluster.ipa from the Actions run artifacts instead."
+          fi
