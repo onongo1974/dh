@@ -99,14 +99,16 @@ struct SettingsView: View {
             HStack(spacing: 8) {
                 Group {
                     if showKakaoKey {
-                        TextField("카카오 네이티브 앱 키", text: $kakaoKeyInput)
+                        TextField("카카오 네이티브 앱 키", text: $kakaoKeyInput, prompt: Text("여기에 네이티브 앱 키 붙여넣기").foregroundStyle(Theme.textTertiary))
                     } else {
-                        SecureField("카카오 네이티브 앱 키", text: $kakaoKeyInput)
+                        SecureField("카카오 네이티브 앱 키", text: $kakaoKeyInput, prompt: Text("여기에 네이티브 앱 키 붙여넣기").foregroundStyle(Theme.textTertiary))
                     }
                 }
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(Theme.textPrimary)
+                .tint(Theme.accent)
 
                 Button {
                     showKakaoKey.toggle()
@@ -116,6 +118,12 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(showKakaoKey ? "키 숨기기" : "키 표시")
+            }
+
+            if !kakaoKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Label(saveHintText, systemImage: "arrow.down.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.amber)
             }
 
             Button {
@@ -140,6 +148,12 @@ struct SettingsView: View {
             Text("카카오디벨로퍼스 → 내 애플리케이션 → 플랫폼 키에서 '네이티브 앱 키'를 복사해 붙여넣으세요. (iOS) 번들 ID에 com.onongo1974.teslacluster 를 등록해야 합니다. 키는 이 기기의 Keychain에만 저장되고 공개 저장소나 앱 코드에는 들어가지 않습니다.")
         }
         .listRowBackground(Theme.card)
+    }
+
+    private var saveHintText: String {
+        navi.hasStoredKey
+            ? "아래 '키 저장 후 다시 초기화' 버튼을 눌러 저장하세요"
+            : "아래 '키 저장 및 SDK 초기화' 버튼을 눌러 저장하세요"
     }
 
     private var kakaoStateText: String {

@@ -39,6 +39,14 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
 @property (nonatomic, assign, readonly) double latitude;
 @property (nonatomic, assign, readonly) double longitude;
 
+/// WGS84 좌표로 KakaoNaviPlace를 만듭니다.
+/// (Apple MapKit MKLocalSearch 대체 검색 결과 → 카카오내비 경로 요청용)
++ (instancetype)placeWithName:(NSString *)name
+                     address:(NSString *)address
+                   longitude:(double)longitude
+                    latitude:(double)latitude
+    NS_SWIFT_NAME(place(name:address:longitude:latitude:));
+
 @end
 
 /// Swift(KakaoNaviManager)가 받는 콜백. 모두 메인 스레드에서 호출됩니다.

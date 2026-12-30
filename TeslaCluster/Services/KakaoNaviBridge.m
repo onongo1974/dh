@@ -55,6 +55,34 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     return self;
 }
 
++ (instancetype)placeWithName:(NSString *)name
+                     address:(NSString *)address
+                   longitude:(double)longitude
+                    latitude:(double)latitude {
+    NSInteger kx = 0;
+    NSInteger ky = 0;
+    // 한국 영역(WGS84)이고 KNSDK가 준비되어 있으면 KATEC 좌표로 변환해 둡니다.
+    // (SDK가 아직 없더라도 WGS84는 저장해 두고, 경로 요청 직전에 다시 변환합니다.)
+    if (longitude >= 124.0 && longitude <= 133.0 && latitude >= 33.0 && latitude <= 39.0) {
+        if (KakaoNaviBridge.sharedBridge.isInitialized) {
+            KNSDK *sdk = [KNSDK sharedInstance];
+            if (sdk != nil) {
+                IntPoint point = [sdk convertWGS84ToKATECWithLongitude:longitude latitude:latitude];
+                kx = point.x;
+                ky = point.y;
+            }
+        }
+    }
+    NSString *resolvedName = name.length > 0 ? name : (address.length > 0 ? address : @"이름 없는 장소");
+    return [[KakaoNaviPlace alloc] initWithName:resolvedName
+                                        address:(address ?: @"")
+                                          poiId:@""
+                                         katecX:kx
+                                         katecY:ky
+                                       latitude:latitude
+                                      longitude:longitude];
+}
+
 @end
 
 #pragma mark - KakaoNaviBridge
@@ -258,14 +286,20 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 }
 
 - (NSArray<KakaoNaviPlace *> *)parsePlaces:(nullable NSDictionary *)result {
-    if (![result isKindOfClass:[NSDictionary class]]) { return @[]; }
+    if (![result isKindOfClass:[NSDictionary class]]) {
+        [self writeLog:[NSString stringWithFormat:@"reqPoiText 결과가 딕셔너리가 아닙니다 (%@)",
+                        result != nil ? NSStringFromClass([result class]) : @"nil"]];
+        return @[];
+    }
 
     // reqPoiText 결과 딕셔너리의 핵심 키는 "poi_list" (SDK 바이너리에서 확인).
-    // 항목 구조는 문서화되어 있지 않아 흔한 키 이름을 방어적으로 읽습니다.
+    // 항목 키(1.12.22 SDK 파서 기준): name, poi_id, addr, rn_addr, x, y, guide_list, full_ccode, place_type, place_url, parking_lot, tel, reg_count, oil_brand, oil_price
     NSArray *list = nil;
     id rawList = result[@"poi_list"];
     if ([rawList isKindOfClass:[NSArray class]]) {
         list = (NSArray *)rawList;
+    } else if ([rawList isKindOfClass:[NSDictionary class]]) {
+        list = [(NSDictionary *)rawList allValues];
     }
     if (list == nil) {
         for (id value in result.allValues) {
@@ -277,24 +311,65 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
             }
         }
     }
+    if (list == nil) {
+        // 한 단계 더 안쪽 딕셔너리에 poi_list 가 있는 변형({"search": {"poi_list": [...]}})도 확인합니다.
+        for (id value in result.allValues) {
+            if (![value isKindOfClass:[NSDictionary class]]) { continue; }
+            id inner = ((NSDictionary *)value)[@"poi_list"];
+            if ([inner isKindOfClass:[NSArray class]] && [(NSArray *)inner count] > 0) {
+                list = (NSArray *)inner;
+                break;
+            }
+        }
+    }
 
     NSMutableArray<KakaoNaviPlace *> *places = [NSMutableArray array];
-    if (![list isKindOfClass:[NSArray class]]) { return places; }
-    for (id item in list) {
-        if (![item isKindOfClass:[NSDictionary class]]) { continue; }
-        KakaoNaviPlace *place = [self placeFromDictionary:(NSDictionary *)item];
-        if (place != nil) { [places addObject:place]; }
+    if ([list isKindOfClass:[NSArray class]]) {
+        for (id item in list) {
+            if (![item isKindOfClass:[NSDictionary class]]) { continue; }
+            KakaoNaviPlace *place = [self placeFromDictionary:(NSDictionary *)item];
+            if (place != nil) { [places addObject:place]; }
+        }
+    }
+    if (places.count == 0) {
+        // 디버그용: 키 이름만 기록합니다. (앱 키·개인정보 값은 절대 기록하지 않음)
+        NSMutableArray<NSString *> *topKeys = [NSMutableArray array];
+        for (id key in result.allKeys) {
+            if ([key isKindOfClass:[NSString class]]) { [topKeys addObject:(NSString *)key]; }
+        }
+        [topKeys sortUsingSelector:@selector(compare:)];
+        NSString *firstItemKeys = @"(없음)";
+        if ([list isKindOfClass:[NSArray class]] && list.count > 0 && [list.firstObject isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *first = list.firstObject;
+            firstItemKeys = [[first.allKeys sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "];
+        }
+        [self writeLog:[NSString stringWithFormat:@"reqPoiText 파싱 0건 · 최상위 키: [%@] · poi_list %lu건 · 첫 항목 키: [%@]",
+                        [topKeys componentsJoinedByString:@", "],
+                        (unsigned long)([list isKindOfClass:[NSArray class]] ? list.count : 0),
+                        firstItemKeys]];
     }
     return places;
 }
 
 - (nullable KakaoNaviPlace *)placeFromDictionary:(NSDictionary *)dict {
     NSString *name = [self firstStringIn:dict keys:@[@"name", @"poi_name", @"title", @"place_name"]];
-    NSString *address = [self firstStringIn:dict keys:@[@"address", @"addr", @"new_address", @"road_address", @"road_name", @"desc"]];
+    // SDK 파서는 rn_addr(도로명 주소)가 비어 있지 않으면 우선 사용하고, 없으면 addr 를 사용합니다.
+    NSString *rnAddr = [self firstStringIn:dict keys:@[@"rn_addr", @"new_address", @"road_address", @"road_name"]];
+    NSString *baseAddr = [self firstStringIn:dict keys:@[@"addr", @"address", @"desc"]];
+    NSString *address = rnAddr.length > 0 ? rnAddr : baseAddr;
     NSString *poiId = [self firstStringIn:dict keys:@[@"poi_id", @"id", @"poiId"]];
 
     NSNumber *xNum = [self firstNumberIn:dict keys:@[@"x", @"katec_x", @"katecX", @"front_x", @"center_x"]];
     NSNumber *yNum = [self firstNumberIn:dict keys:@[@"y", @"katec_y", @"katecY", @"front_y", @"center_y"]];
+    // 항목에 x/y 가 없고 guide_list[0].x/y 만 있는 변형도 처리합니다.
+    if (xNum == nil || yNum == nil) {
+        id guideList = dict[@"guide_list"];
+        if ([guideList isKindOfClass:[NSArray class]] && [guideList count] > 0 && [[guideList firstObject] isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *guide = [guideList firstObject];
+            if (xNum == nil) { xNum = [self firstNumberIn:guide keys:@[@"x"]]; }
+            if (yNum == nil) { yNum = [self firstNumberIn:guide keys:@[@"y"]]; }
+        }
+    }
     NSNumber *lonNum = [self firstNumberIn:dict keys:@[@"lon", @"lng", @"longitude", @"front_lon", @"center_lon"]];
     NSNumber *latNum = [self firstNumberIn:dict keys:@[@"lat", @"latitude", @"front_lat", @"center_lat"]];
 
@@ -432,11 +507,27 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
         return;
     }
 
+    // 목적지: KATEC 좌표가 없으면(Apple 지도 검색 결과 등) WGS84 → KATEC 로 직전에 변환합니다.
+    NSInteger goalX = place.katecX;
+    NSInteger goalY = place.katecY;
+    if ((goalX == 0 || goalY == 0) && place.latitude != 0.0 && place.longitude != 0.0) {
+        IntPoint converted = [sdk convertWGS84ToKATECWithLongitude:place.longitude latitude:place.latitude];
+        if (converted.x != 0 || converted.y != 0) {
+            goalX = converted.x;
+            goalY = converted.y;
+        }
+    }
+    if (goalX == 0 || goalY == 0) {
+        [self setStateAndNotify:KakaoNaviBridgeStateReady message:nil];
+        if (completion) { completion(NO, @"목적지 좌표를 확인하지 못했습니다. 다른 검색 결과를 선택해 주세요."); }
+        return;
+    }
+
     KNPOI *startPoi = [[KNPOI alloc] initWithName:@"현재 위치" x:startPoint.x y:startPoint.y];
     NSString *goalAddress = place.address.length > 0 ? place.address : @"";
     KNPOI *goalPoi = [[KNPOI alloc] initWithName:place.name
-                                                x:(SInt32)place.katecX
-                                                y:(SInt32)place.katecY
+                                                x:(SInt32)goalX
+                                                y:(SInt32)goalY
                                           address:goalAddress];
 
     [self setStateAndNotify:KakaoNaviBridgeStateRouting message:nil];

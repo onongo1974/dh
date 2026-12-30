@@ -256,24 +256,28 @@ struct SpeedHUDView: View {
     }
 
     private var speedPanel: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("\(roundedSpeed)")
-                .font(.system(size: 62, weight: .heavy, design: .rounded))
+                .font(.system(size: 124, weight: .heavy, design: .rounded))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .foregroundStyle(overspeed ? Color(red: 1.0, green: 0.42, blue: 0.36) : Color.white)
                 .contentTransition(.numericText())
                 .animation(.easeOut(duration: 0.15), value: roundedSpeed)
+                .layoutPriority(1)
             Text("km/h")
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.75))
+                .font(.system(size: 18, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color.white.opacity(0.8))
+                .fixedSize()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 2)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 0)
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(Color.black.opacity(0.44))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
                         .stroke(Color.white.opacity(0.10), lineWidth: 0.6)
                 )
         )
@@ -316,20 +320,22 @@ struct CameraLimitBadge: View {
                     .stroke(Color(red: 1.0, green: 0.28, blue: 0.22), lineWidth: overspeed ? 3 : 0)
                     .padding(-4)
             )
+            // 과속 여부(빨간 링·그림자)에만 애니메이션 적용 — 거리 숫자 변경 시 교차 페이드(겹침) 방지
+            .animation(.easeInOut(duration: 0.2), value: overspeed)
 
             if camera.active {
                 Text(caption)
                     .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background(Capsule().fill(Color.black.opacity(0.55)))
                     .lineLimit(1)
                     .fixedSize()
+                    .contentTransition(.identity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: overspeed)
-        .animation(.easeInOut(duration: 0.25), value: camera)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
     }

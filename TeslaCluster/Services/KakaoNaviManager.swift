@@ -1,6 +1,7 @@
 import Combine
 import CoreLocation
 import Foundation
+import MapKit
 import Security
 import UIKit
 
@@ -154,7 +155,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     private func initializeSDK(with key: String) {
         sdkState = .initializing
         appendLog("카카오내비 SDK 인증 중…")
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.1"
         bridge.initialize(appKey: key, clientVersion: version) { [weak self] success, message in
             guard let self else { return }
             if success {
@@ -186,17 +187,98 @@ final class KakaoNaviManager: NSObject, ObservableObject {
         isSearching = true
         bridge.search(query: q, page: 1) { [weak self] places, message in
             guard let self else { return }
-            self.isSearching = false
-            if let message {
-                self.searchResults = []
-                self.searchError = message
+            let kakaoPlaces = places ?? []
+            if !kakaoPlaces.isEmpty {
+                self.isSearching = false
+                self.searchResults = kakaoPlaces
+                self.searchError = nil
+                return
+            }
+            // 카카오 장소 검색이 실패하거나 0건이면 Apple 지도(MKLocalSearch)로 자동 대체 검색합니다.
+            if let message, !message.isEmpty {
+                self.appendLog("카카오 장소 검색 실패 → Apple 지도 검색으로 전환: \(message)")
             } else {
-                self.searchResults = places ?? []
-                if self.searchResults.isEmpty {
-                    self.searchError = "검색 결과가 없습니다. 다른 검색어로 시도해 보세요."
+                self.appendLog("카카오 장소 검색 0건 → Apple 지도 검색으로 전환")
+            }
+            self.searchWithMapKit(query: q, kakaoMessage: message)
+        }
+    }
+
+    /// Apple MapKit `MKLocalSearch` 대체 장소 검색.
+    /// - `KakaoNaviPlace.place(...)` 가 WGS84 → KATEC 변환을 담당하고,
+    ///   경로 요청 직전에도 KakaoNaviBridge가 한 번 더 WGS84 → KATEC 변환을 보장합니다.
+    private func searchWithMapKit(query: String, kakaoMessage: String?) {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.region = searchRegion()
+        request.resultTypes = [.pointOfInterest, .address]
+        let search = MKLocalSearch(request: request)
+        search.start { [weak self] response, error in
+            let mapItems = Array((response?.mapItems ?? []).prefix(15))
+            let errorText = error?.localizedDescription
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isSearching = false
+                let places: [KakaoNaviPlace] = mapItems.compactMap { item in
+                    let coordinate = item.placemark.coordinate
+                    guard CLLocationCoordinate2DIsValid(coordinate),
+                          coordinate.latitude >= 33.0, coordinate.latitude <= 39.0,
+                          coordinate.longitude >= 124.0, coordinate.longitude <= 133.0 else { return nil }
+                    let name = (item.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let address = Self.koreanAddress(from: item.placemark)
+                    return KakaoNaviPlace.place(name: name,
+                                                address: address,
+                                                longitude: coordinate.longitude,
+                                                latitude: coordinate.latitude)
+                }
+                if !places.isEmpty {
+                    self.searchResults = places
+                    self.searchError = nil
+                    self.appendLog("Apple 지도 검색 결과 \(places.count)곳")
+                } else {
+                    self.searchResults = []
+                    if let errorText { self.appendLog("Apple 지도 검색 실패: \(errorText)") }
+                    if let message = kakaoMessage, !message.isEmpty {
+                        self.searchError = message
+                    } else {
+                        self.searchError = "검색 결과가 없습니다. 다른 검색어로 시도해 보세요."
+                    }
                 }
             }
         }
+    }
+
+    /// 검색 영역: 현재 위치(한국 내) 우선, 없으면 대한민국 중심(서울) 기준.
+    private func searchRegion() -> MKCoordinateRegion {
+        if let coordinate = locationManager.location?.coordinate,
+           CLLocationCoordinate2DIsValid(coordinate),
+           coordinate.latitude >= 33.0, coordinate.latitude <= 39.0,
+           coordinate.longitude >= 124.0, coordinate.longitude <= 133.0 {
+            return MKCoordinateRegion(center: coordinate,
+                                      span: MKCoordinateSpan(latitudeDelta: 0.5, longitudeDelta: 0.5))
+        }
+        return MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 37.5665, longitude: 126.9780),
+                                  span: MKCoordinateSpan(latitudeDelta: 0.5, longitudeDelta: 0.5))
+    }
+
+    /// MKPlacemark를 한국식 주소 문자열(시/도 구 주소 도로명 번지)로 정리합니다.
+    private static func koreanAddress(from placemark: MKPlacemark) -> String {
+        var parts: [String] = []
+        if let area = placemark.administrativeArea, !area.isEmpty { parts.append(area) }
+        if let locality = placemark.locality, !locality.isEmpty { parts.append(locality) }
+        if let subLocality = placemark.subLocality, !subLocality.isEmpty, subLocality != placemark.locality {
+            parts.append(subLocality)
+        }
+        if let street = placemark.thoroughfare, !street.isEmpty {
+            if let number = placemark.subThoroughfare, !number.isEmpty {
+                parts.append("\(street) \(number)")
+            } else {
+                parts.append(street)
+            }
+        }
+        let composed = parts.joined(separator: " ")
+        if !composed.isEmpty { return composed }
+        return placemark.title ?? ""
     }
 
     func clearSearch() {
