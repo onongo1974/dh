@@ -21,6 +21,12 @@ packages:
   TeslaBLEKeyKit:
     url: https://github.com/misakatao/TeslaBLEKeyKit.git
     from: 0.1.0
+  # 카카오내비 iOS 길찾기 UI SDK (공식 저장소). 제품 이름은 KNSDK.
+  # Package.swift 안에서 KMLocationSDK(정확한 버전 1.105.9)와
+  # KNSDKCore 바이너리 타깃을 함께 가져옵니다.
+  KNSDK-UI:
+    url: https://github.com/kakaomob/KNSDK-UI.git
+    exactVersion: 1.12.22
 
 targets:
   TeslaCluster:
@@ -34,17 +40,22 @@ targets:
     dependencies:
       - package: TeslaBLEKeyKit
         product: TeslaBLEKeyKit
+      - package: KNSDK-UI
+        product: KNSDK
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.onongo1974.teslacluster
         PRODUCT_NAME: TeslaCluster
         INFOPLIST_FILE: TeslaCluster/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "2"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_STRICT_CONCURRENCY: minimal
+        # KNSDK는 Objective-C SDK라서 공식 안내대로 브리징 헤더 + Defines Module=YES 로 연동합니다.
+        SWIFT_OBJC_BRIDGING_HEADER: TeslaCluster/TeslaCluster-Bridging-Header.h
+        DEFINES_MODULE: YES
 
 schemes:
   TeslaCluster:

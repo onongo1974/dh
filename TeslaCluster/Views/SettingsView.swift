@@ -2,13 +2,17 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var controller: VehicleController
+    @EnvironmentObject private var navi: KakaoNaviManager
     @Environment(\.dismiss) private var dismiss
     @State private var showResetKeyConfirm = false
+    @State private var kakaoKeyInput = ""
+    @State private var showKakaoKey = false
 
     var body: some View {
         NavigationStack {
             List {
                 vehicleSection
+                kakaoSection
                 connectionSection
                 keySection
                 demoSection
@@ -67,6 +71,101 @@ struct SettingsView: View {
         if controller.vin.isEmpty { return "입력 전" }
         if controller.isVINValid { return "유효 (17자리)" }
         return "\(controller.vin.count)/17자리"
+    }
+
+    // MARK: - KakaoNavi (지도·길안내)
+
+    private var kakaoSection: some View {
+        Section {
+            HStack {
+                Text("상태")
+                Spacer()
+                Text(kakaoStateText)
+                    .foregroundStyle(kakaoStateColor)
+                    .multilineTextAlignment(.trailing)
+            }
+            .font(.subheadline)
+
+            if navi.hasStoredKey {
+                HStack {
+                    Text("저장된 키")
+                    Spacer()
+                    Text("이 기기에 저장됨 · Keychain")
+                        .foregroundStyle(Theme.green)
+                }
+                .font(.subheadline)
+            }
+
+            HStack(spacing: 8) {
+                Group {
+                    if showKakaoKey {
+                        TextField("카카오 네이티브 앱 키", text: $kakaoKeyInput)
+                    } else {
+                        SecureField("카카오 네이티브 앱 키", text: $kakaoKeyInput)
+                    }
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(.footnote, design: .monospaced))
+
+                Button {
+                    showKakaoKey.toggle()
+                } label: {
+                    Image(systemName: showKakaoKey ? "eye.slash" : "eye")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showKakaoKey ? "키 숨기기" : "키 표시")
+            }
+
+            Button {
+                navi.saveAppKey(kakaoKeyInput)
+                kakaoKeyInput = ""
+                showKakaoKey = false
+            } label: {
+                Label(navi.hasStoredKey ? "키 저장 후 다시 초기화" : "키 저장 및 SDK 초기화", systemImage: "key.fill")
+            }
+            .disabled(kakaoKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if navi.hasStoredKey {
+                Button(role: .destructive) {
+                    navi.removeAppKey()
+                } label: {
+                    Label("카카오 앱 키 삭제", systemImage: "trash")
+                }
+            }
+        } header: {
+            Text("카카오내비 (지도·길안내)")
+        } footer: {
+            Text("카카오디벨로퍼스 → 내 애플리케이션 → 플랫폼 키에서 '네이티브 앱 키'를 복사해 붙여넣으세요. (iOS) 번들 ID에 com.onongo1974.teslacluster 를 등록해야 합니다. 키는 이 기기의 Keychain에만 저장되고 공개 저장소나 앱 코드에는 들어가지 않습니다.")
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    private var kakaoStateText: String {
+        switch navi.sdkState {
+        case .notConfigured:
+            return "앱 키 없음"
+        case .initializing:
+            return "인증 중…"
+        case .ready:
+            return navi.sdkVersion.isEmpty ? "준비됨" : "준비됨 · KNSDK \(navi.sdkVersion)"
+        case .routing:
+            return "경로 검색 중…"
+        case .guiding:
+            return "길안내 중"
+        case .failed(let message):
+            return "실패: \(message)"
+        }
+    }
+
+    private var kakaoStateColor: Color {
+        switch navi.sdkState {
+        case .notConfigured: return Theme.amber
+        case .initializing, .routing: return Theme.amber
+        case .ready, .guiding: return Theme.green
+        case .failed: return Theme.red
+        }
     }
 
     // MARK: - Connection
@@ -175,7 +274,7 @@ struct SettingsView: View {
         } header: {
             Text("데모 모드")
         } footer: {
-            Text("차량과 연결되지 않아도 가상 주행 데이터(속도·기어·출력·배터리·공기압)로 계기판을 바로 테스트할 수 있습니다. 하단 제어 버튼도 가상 상태로 동작합니다.")
+            Text("차량·카카오 앱 키 없이도 데모 모드에서 전체 화면 지도(가상)·현재 속도·단속카메라 제한속도·초소형 기어/배터리 HUD 를 바로 미리 볼 수 있습니다. 속도·기어·배터리는 가상 주행 데이터로 움직이고, 차량 제어 버튼도 가상 상태로 동작합니다.")
         }
         .listRowBackground(Theme.card)
     }
@@ -184,12 +283,12 @@ struct SettingsView: View {
 
     private var logSection: some View {
         Section {
-            if controller.logLines.isEmpty {
+            if combinedLogs.isEmpty {
                 Text("로그가 없습니다.")
                     .font(.footnote)
                     .foregroundStyle(Theme.textTertiary)
             } else {
-                ForEach(Array(controller.logLines.suffix(20).enumerated()), id: \.offset) { item in
+                ForEach(Array(combinedLogs.enumerated()), id: \.offset) { item in
                     Text(item.element)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(Theme.textSecondary)
@@ -199,5 +298,9 @@ struct SettingsView: View {
             Text("로그")
         }
         .listRowBackground(Theme.card)
+    }
+
+    private var combinedLogs: [String] {
+        Array(controller.logLines.suffix(15)) + Array(navi.logLines.suffix(15))
     }
 }

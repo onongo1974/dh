@@ -1,0 +1,395 @@
+import Combine
+import CoreLocation
+import Foundation
+import Security
+import UIKit
+
+/// 단속카메라 표시 상태 (HUD 왼쪽 위 속도 제한 원형 배지).
+struct CameraDisplayState: Equatable {
+    var active: Bool = false
+    var limit: Int = 0
+    /// 단속 지점까지 남은 거리(m). -1 = 모름.
+    var distanceM: Int = -1
+    /// "단속카메라", "구간단속", "이동식 단속" 등.
+    var kind: String = ""
+    var variable: Bool = false
+    /// SDK가 알려 준 과속 위반 상태 (KNSafety_Camera.onViolation).
+    var sdkViolation: Bool = false
+
+    static let inactive = CameraDisplayState()
+}
+
+/// 카카오 Native App Key 를 기기 Keychain 에만 저장합니다. (공개 저장소·앱 바이너리에 키를 넣지 않음)
+enum KakaoKeyStore {
+    private static let service = "com.onongo1974.teslacluster.kakaonavi"
+    private static let account = "nativeAppKey"
+
+    private static var baseQuery: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+    }
+
+    static func load() -> String? {
+        var query = baseQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func save(_ key: String) {
+        guard let data = key.data(using: .utf8) else { return }
+        delete()
+        var query = baseQuery
+        query[kSecValueData as String] = data
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(query as CFDictionary, nil)
+        if status != errSecSuccess {
+            SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        }
+    }
+
+    static func delete() {
+        SecItemDelete(baseQuery as CFDictionary)
+    }
+}
+
+/// 카카오내비 iOS UI SDK(KNSDK-UI)를 감싸는 ObservableObject.
+/// - 앱 키는 기기 Keychain 에서만 읽어 KNSDK 를 동적으로 초기화
+/// - 장소 검색 → 경로 안내 시작/종료
+/// - 길안내 중 GPS 속도, 단속카메라 제한속도, 남은 거리/시간을 HUD 로 전달
+@MainActor
+final class KakaoNaviManager: NSObject, ObservableObject {
+
+    enum SDKState: Equatable {
+        case notConfigured
+        case initializing
+        case ready
+        case routing
+        case guiding
+        case failed(String)
+
+        var isGuiding: Bool { self == .guiding || self == .routing }
+        var isReady: Bool { self == .ready || self == .routing || self == .guiding }
+    }
+
+    // MARK: - Published state
+
+    @Published private(set) var sdkState: SDKState = .notConfigured
+    @Published private(set) var hasStoredKey: Bool = false
+    @Published private(set) var sdkVersion: String = ""
+    @Published private(set) var gpsSpeedKph: Double = 0
+    @Published private(set) var camera: CameraDisplayState = .inactive
+    @Published private(set) var remainDistanceM: Int = 0
+    @Published private(set) var remainTimeS: Int = 0
+    @Published private(set) var destinationName: String?
+    @Published private(set) var isGuidanceActive: Bool = false
+    @Published private(set) var logLines: [String] = []
+
+    @Published var searchResults: [KakaoNaviPlace] = []
+    @Published private(set) var isSearching: Bool = false
+    @Published var searchError: String?
+    @Published var guidanceError: String?
+
+    /// 데모 모드에서 미리 보는 가상 목적지·안내 상태.
+    @Published var demoGuidanceActive: Bool = true
+    @Published var demoDestinationName: String = "강남역 2호선 입구"
+
+    // MARK: - Private
+
+    private let bridge = KakaoNaviBridge.shared()
+    private let locationManager = CLLocationManager()
+    weak var attachedContainer: UIView?
+
+    // MARK: - Init
+
+    override init() {
+        super.init()
+        bridge.delegate = self
+        locationManager.delegate = self
+        locationManager.desiredAccuracy = kCLLocationAccuracyBest
+        locationManager.distanceFilter = 5
+
+        if let stored = KakaoKeyStore.load(), !stored.isEmpty {
+            hasStoredKey = true
+            sdkVersion = bridge.sdkVersion()
+            initializeSDK(with: stored)
+        }
+    }
+
+    /// 화면이 나타날 때 호출. 저장된 키가 있으면 위치 권한·위치 갱신을 준비합니다.
+    func onAppear() {
+        if hasStoredKey {
+            ensureLocationUpdates()
+        }
+    }
+
+    // MARK: - Key management
+
+    func saveAppKey(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        KakaoKeyStore.save(trimmed)
+        hasStoredKey = true
+        stopGuidance()
+        bridge.shutdown()
+        initializeSDK(with: trimmed)
+    }
+
+    func removeAppKey() {
+        stopGuidance()
+        bridge.shutdown()
+        KakaoKeyStore.delete()
+        hasStoredKey = false
+        sdkVersion = ""
+        sdkState = .notConfigured
+        appendLog("카카오내비 앱 키를 삭제했습니다.")
+    }
+
+    private func initializeSDK(with key: String) {
+        sdkState = .initializing
+        appendLog("카카오내비 SDK 인증 중…")
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.0"
+        bridge.initialize(appKey: key, clientVersion: version) { [weak self] success, message in
+            guard let self else { return }
+            if success {
+                self.sdkVersion = self.bridge.sdkVersion()
+                self.appendLog("카카오내비 SDK 준비 완료 (v\(self.sdkVersion))")
+                self.ensureLocationUpdates()
+            } else {
+                let text = message ?? "초기화에 실패했습니다."
+                if case .failed = self.sdkState {
+                    // bridge(didChangeState:) 가 이미 실패 상태와 메시지를 넣었습니다.
+                } else {
+                    self.sdkState = .failed(text)
+                }
+                self.appendLog("카카오내비 초기화 실패: \(text)")
+            }
+        }
+    }
+
+    // MARK: - Guidance control
+
+    func search(_ query: String) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else {
+            searchResults = []
+            searchError = nil
+            return
+        }
+        searchError = nil
+        isSearching = true
+        bridge.search(query: q, page: 1) { [weak self] places, message in
+            guard let self else { return }
+            self.isSearching = false
+            if let message {
+                self.searchResults = []
+                self.searchError = message
+            } else {
+                self.searchResults = places ?? []
+                if self.searchResults.isEmpty {
+                    self.searchError = "검색 결과가 없습니다. 다른 검색어로 시도해 보세요."
+                }
+            }
+        }
+    }
+
+    func clearSearch() {
+        searchResults = []
+        searchError = nil
+    }
+
+    func startGuidance(to place: KakaoNaviPlace) {
+        guidanceError = nil
+        ensureLocationUpdates()
+        appendLog("경로 검색: \(place.name)")
+        bridge.startGuidance(to: place) { [weak self] success, message in
+            guard let self else { return }
+            if success {
+                self.destinationName = place.name
+                self.appendLog("경로 안내 시작: \(place.name)")
+            } else {
+                let text = message ?? "경로 안내를 시작하지 못했습니다."
+                self.guidanceError = text
+                self.appendLog("경로 안내 실패: \(text)")
+            }
+        }
+    }
+
+    func stopGuidance() {
+        bridge.stopGuidance()
+        resetGuidanceState(clearDestination: true)
+    }
+
+    private func resetGuidanceState(clearDestination: Bool) {
+        isGuidanceActive = false
+        camera = .inactive
+        gpsSpeedKph = 0
+        remainDistanceM = 0
+        remainTimeS = 0
+        if clearDestination {
+            destinationName = nil
+        }
+    }
+
+    // MARK: - Location
+
+    func requestLocationAuthorization() {
+        if locationManager.authorizationStatus == .notDetermined {
+            locationManager.requestWhenInUseAuthorization()
+        }
+    }
+
+    private func ensureLocationUpdates() {
+        requestLocationAuthorization()
+        let status = locationManager.authorizationStatus
+        if status == .authorizedWhenInUse || status == .authorizedAlways {
+            locationManager.startUpdatingLocation()
+        }
+    }
+
+    // MARK: - NaviView hosting
+
+    /// SwiftUI UIViewRepresentable(호스트 컨테이너)에 KNNaviView 를 붙입니다.
+    func attachNaviView(to container: UIView) {
+        attachedContainer = container
+        guard let naviView = bridge.naviView else { return }
+        if naviView.superview !== container {
+            naviView.removeFromSuperview()
+            naviView.frame = container.bounds
+            naviView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            container.addSubview(naviView)
+        }
+    }
+
+    // MARK: - Logging
+
+    func appendLog(_ message: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        logLines.append("[\(formatter.string(from: Date()))] 카카오: \(message)")
+        if logLines.count > 40 {
+            logLines.removeFirst(logLines.count - 40)
+        }
+    }
+}
+
+// MARK: - KakaoNaviBridgeDelegate
+
+extension KakaoNaviManager: KakaoNaviBridgeDelegate {
+
+    func bridge(didChangeState state: KakaoNaviBridgeState, message: String?) {
+        switch state {
+        case .idle:
+            sdkState = .notConfigured
+        case .initializing:
+            sdkState = .initializing
+        case .ready:
+            sdkState = hasStoredKey ? .ready : .notConfigured
+        case .routing:
+            sdkState = .routing
+        case .guiding:
+            sdkState = .guiding
+        case .failed:
+            sdkState = .failed(message ?? "초기화에 실패했습니다.")
+        @unknown default:
+            break
+        }
+        if let message, !message.isEmpty, state == .failed {
+            appendLog(message)
+        }
+    }
+
+    func bridge(didUpdateLocationSpeed speedKph: Int) {
+        gpsSpeedKph = Double(max(0, speedKph))
+    }
+
+    func bridge(didUpdateCameraInfo info: [String: Any]) {
+        let active = Self.boolValue(info["active"])
+        guard active else {
+            if camera != .inactive { camera = .inactive }
+            return
+        }
+        let limit = Self.intValue(info["limit"])
+        let distance = Self.intValue(info["distanceM"], fallback: -1)
+        let next = CameraDisplayState(
+            active: limit > 0,
+            limit: limit,
+            distanceM: distance,
+            kind: (info["kind"] as? String) ?? "단속카메라",
+            variable: Self.boolValue(info["variable"]),
+            sdkViolation: Self.boolValue(info["overspeed"])
+        )
+        if camera != next { camera = next }
+    }
+
+    func bridge(didUpdateRouteInfo info: [String: Any]) {
+        let distance = max(0, Self.intValue(info["distanceM"]))
+        let time = max(0, Self.intValue(info["timeS"]))
+        if remainDistanceM != distance { remainDistanceM = distance }
+        if remainTimeS != time { remainTimeS = time }
+    }
+
+    func bridge(didAttachNaviView naviView: UIView) {
+        isGuidanceActive = true
+        if let container = attachedContainer {
+            attachNaviView(to: container)
+        }
+    }
+
+    func bridgeDidDetachNaviView() {
+        resetGuidanceState(clearDestination: true)
+    }
+
+    func bridgeDidEndGuidance() {
+        resetGuidanceState(clearDestination: true)
+    }
+
+    func bridgeNeedsLocationAuthorization() {
+        ensureLocationUpdates()
+    }
+
+    func bridge(didLog message: String) {
+        appendLog(message)
+    }
+
+    private static func intValue(_ value: Any?, fallback: Int = 0) -> Int {
+        if let number = value as? Int { return number }
+        if let number = value as? NSNumber { return number.intValue }
+        if let string = value as? String, let parsed = Int(string) { return parsed }
+        return fallback
+    }
+
+    private static func boolValue(_ value: Any?) -> Bool {
+        if let bool = value as? Bool { return bool }
+        if let number = value as? NSNumber { return number.boolValue }
+        return false
+    }
+}
+
+// MARK: - CLLocationManagerDelegate
+
+extension KakaoNaviManager: CLLocationManagerDelegate {
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        if status == .authorizedWhenInUse || status == .authorizedAlways {
+            manager.startUpdatingLocation()
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let location = locations.last else { return }
+        bridge.updateFallbackStart(latitude: location.coordinate.latitude,
+                                   longitude: location.coordinate.longitude)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // 위치 오류는 조용히 무시 (KNSDK GPS가 우선 사용됨)
+    }
+}

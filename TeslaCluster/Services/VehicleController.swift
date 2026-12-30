@@ -63,7 +63,13 @@ final class VehicleController: ObservableObject {
 
     init() {
         vin = defaults.string(forKey: DefaultsKey.vin) ?? ""
-        isDemoMode = defaults.bool(forKey: DefaultsKey.demo)
+        if defaults.object(forKey: DefaultsKey.demo) != nil {
+            isDemoMode = defaults.bool(forKey: DefaultsKey.demo)
+        } else {
+            // 처음 설치했고 아직 VIN을 입력하지 않았다면, 카카오 앱 키·차량 없이도
+            // 전체 화면 지도 HUD(속도·단속카메라·기어·배터리)를 바로 미리 볼 수 있게 데모 모드로 시작합니다.
+            isDemoMode = vin.isEmpty
+        }
         if defaults.object(forKey: DefaultsKey.autoConnect) != nil {
             autoConnect = defaults.bool(forKey: DefaultsKey.autoConnect)
         }

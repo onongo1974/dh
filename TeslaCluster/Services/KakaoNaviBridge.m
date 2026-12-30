@@ -1,0 +1,907 @@
+//
+//  KakaoNaviBridge.m
+//  TeslaCluster
+//
+//  아래 선택자·타입은 KNSDK-UI v1.12.22 의 실제 헤더에서 확인한 것입니다.
+//    - <KNSDK/KNSDK.h>          : KNSDK (+sharedInstance, initializeWithAppKey:..., makeTripWithStart:..., reqPoiText:page:completion:, convert..., sharedGpsManager, sharedGuidance)
+//    - <KNSDK/KNGuidance.h>     : KNGuidance 델리게이트 프로토콜 6종, startWithTrip:priority:avoidOptions:, stop
+//    - <KNSDK/KNDriveGuidance.h>: KNDriveGuidance(startWithTrip:priority:avoidOptions:, stop, cancelRoute)
+//    - <KNSDK/KNNaviView.h>     : KNNaviView(initWithGuidance:trip:routeOption:avoidOption:, sndVolume:, useDarkMode:, pauseView, releaseView, delegate 프로토콜 3종)
+//    - <KNSDK/KNSafety.h>       : KNSafety, KNSafety_Camera(speedLimit, isVariableSpeedLimit, onViolation), KNSafety_Section
+//    - <KNSDK/KNGuide_Safety.h> : KNGuide_Safety.safetiesOnGuide
+//    - <KNSDK/KNTrip.h>         : KNTrip(GuidanceExtension: remainDist, remainTime, remainCost)
+//
+
+#import "KakaoNaviBridge.h"
+
+#import <AVFoundation/AVFoundation.h>
+#import <KNSDK/KNSDK.h>
+#import <KNSDK/KNNaviView.h>
+#import <math.h>
+
+static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
+
+#pragma mark - KakaoNaviPlace
+
+@interface KakaoNaviPlace ()
+@property (nonatomic, copy, readwrite) NSString *name;
+@property (nonatomic, copy, readwrite) NSString *address;
+@property (nonatomic, copy, readwrite) NSString *poiId;
+@property (nonatomic, assign, readwrite) NSInteger katecX;
+@property (nonatomic, assign, readwrite) NSInteger katecY;
+@property (nonatomic, assign, readwrite) double latitude;
+@property (nonatomic, assign, readwrite) double longitude;
+@end
+
+@implementation KakaoNaviPlace
+
+- (instancetype)initWithName:(NSString *)name
+                     address:(NSString *)address
+                       poiId:(NSString *)poiId
+                     katecX:(NSInteger)katecX
+                     katecY:(NSInteger)katecY
+                  latitude:(double)latitude
+                 longitude:(double)longitude {
+    self = [super init];
+    if (self) {
+        _name = [name copy];
+        _address = [address copy];
+        _poiId = [poiId copy];
+        _katecX = katecX;
+        _katecY = katecY;
+        _latitude = latitude;
+        _longitude = longitude;
+    }
+    return self;
+}
+
+@end
+
+#pragma mark - KakaoNaviBridge
+
+@interface KakaoNaviBridge () <
+    KNSDKDelegate,
+    KNGuidance_GuideStateDelegate,
+    KNGuidance_LocationGuideDelegate,
+    KNGuidance_RouteGuideDelegate,
+    KNGuidance_SafetyGuideDelegate,
+    KNGuidance_VoiceGuideDelegate,
+    KNGuidance_CitsGuideDelegate,
+    KNNaviView_GuideStateDelegate,
+    KNNaviView_StateDelegate>
+
+@property (nonatomic, assign, readwrite) KakaoNaviBridgeState state;
+@property (nonatomic, assign, readwrite) BOOL isInitialized;
+@property (nonatomic, strong, nullable, readwrite) UIView *naviView;
+
+@property (nonatomic, strong, nullable) KNTrip *currentTrip;
+@property (nonatomic, strong, nullable) KNLocation *lastLocation;
+@property (nonatomic, strong, nullable) KNSafety_Camera *currentCamera;
+
+@property (nonatomic, assign) BOOL lifecycleObserversInstalled;
+
+@property (nonatomic, assign) BOOL fallbackStartValid;
+@property (nonatomic, assign) double fallbackLatitude;
+@property (nonatomic, assign) double fallbackLongitude;
+@end
+
+@implementation KakaoNaviBridge
+
++ (instancetype)sharedBridge {
+    static KakaoNaviBridge *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[KakaoNaviBridge alloc] init];
+    });
+    return instance;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _state = KakaoNaviBridgeStateIdle;
+        _isInitialized = NO;
+    }
+    return self;
+}
+
+- (NSString *)sdkVersionString {
+    if (!self.isInitialized) { return @""; }
+    NSString *version = [KNSDK sdkVersion];
+    return version ?: @"";
+}
+
+#pragma mark - Lifecycle helpers
+
+- (void)configureAudioSession {
+    // 공식 안내: AVAudioSession을 설정하지 않으면 내비게이션 음성 안내가 중단될 수 있음.
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSError *error = nil;
+    [session setActive:NO error:&error];
+    [session setMode:AVAudioSessionModeDefault error:nil];
+    [session setCategory:AVAudioSessionCategoryPlayback
+             withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                   error:&error];
+    [session setActive:YES error:&error];
+}
+
+- (NSString *)userKey {
+    // KNSDK 초기화의 appUserId(UserKey): 이 기기에서만 쓰는 임의 식별자.
+    NSString *key = [[NSUserDefaults standardUserDefaults] stringForKey:kKakaoNaviUserKeyDefaultsKey];
+    if (key.length == 0) {
+        key = [[NSUUID UUID] UUIDString];
+        [[NSUserDefaults standardUserDefaults] setObject:key forKey:kKakaoNaviUserKeyDefaultsKey];
+    }
+    return key;
+}
+
+- (void)installLifecycleObservers {
+    if (self.lifecycleObserversInstalled) { return; }
+    self.lifecycleObserversInstalled = YES;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserver:self selector:@selector(appWillResignActive) name:UIApplicationWillResignActiveNotification object:nil];
+    [center addObserver:self selector:@selector(appDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [center addObserver:self selector:@selector(appWillEnterForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [center addObserver:self selector:@selector(appDidBecomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [center addObserver:self selector:@selector(appWillTerminate) name:UIApplicationWillTerminateNotification object:nil];
+}
+
+- (void)appWillResignActive {
+    if (self.isInitialized) { [KNSDK handleWillResignActive]; }
+}
+
+- (void)appDidEnterBackground {
+    if (self.isInitialized) { [KNSDK handleDidEnterBackground]; }
+}
+
+- (void)appWillEnterForeground {
+    if (self.isInitialized) { [KNSDK handleWillEnterForeground]; }
+}
+
+- (void)appDidBecomeActive {
+    if (self.isInitialized) { [KNSDK handleDidBecomeActive]; }
+}
+
+- (void)appWillTerminate {
+    if (self.isInitialized) { [KNSDK handleWillTerminate]; }
+}
+
+#pragma mark - Init / shutdown
+
+- (void)initializeWithAppKey:(NSString *)appKey
+               clientVersion:(NSString *)clientVersion
+                  completion:(void (^ _Nullable)(BOOL, NSString * _Nullable))completion {
+    NSString *trimmed = [appKey stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (trimmed.length == 0) {
+            if (completion) { completion(NO, @"카카오 네이티브 앱 키가 비어 있습니다."); }
+            return;
+        }
+        [self configureAudioSession];
+        [self setStateAndNotify:KakaoNaviBridgeStateInitializing message:nil];
+
+        KNSDK *sdk = [KNSDK sharedInstance];
+        if (sdk == nil) {
+            NSString *msg = @"KNSDK 인스턴스를 만들지 못했습니다.";
+            [self setStateAndNotify:KakaoNaviBridgeStateFailed message:msg];
+            if (completion) { completion(NO, msg); }
+            return;
+        }
+        sdk.delegate = self;
+
+        NSString *appUserId = [self userKey];
+        [sdk initializeWithAppKey:trimmed
+                    clientVersion:clientVersion
+                             csId:nil
+                        appUserId:appUserId
+                         langType:KNLanguageType_KOREAN
+                          mapType:KNMapType_CloudMap
+                       completion:^(KNError * _Nullable error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (error != nil) {
+                    NSString *msg = [self messageForError:error];
+                    self.isInitialized = NO;
+                    [self setStateAndNotify:KakaoNaviBridgeStateFailed message:msg];
+                    if (completion) { completion(NO, msg); }
+                } else {
+                    self.isInitialized = YES;
+                    [self installLifecycleObservers];
+                    [self setStateAndNotify:KakaoNaviBridgeStateReady message:nil];
+                    if (completion) { completion(YES, nil); }
+                }
+            });
+        }];
+    });
+}
+
+- (void)shutdown {
+    [self stopGuidance];
+    if (self.isInitialized) {
+        [KNSDK handleWillTerminate];
+        [KNSDK releaseInstance];
+    }
+    self.isInitialized = NO;
+    [self setStateAndNotify:KakaoNaviBridgeStateIdle message:nil];
+}
+
+#pragma mark - Search
+
+- (void)searchPlaces:(NSString *)query
+                page:(NSInteger)page
+          completion:(void (^)(NSArray<KakaoNaviPlace *> * _Nullable, NSString * _Nullable))completion {
+    NSString *q = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (q.length == 0) {
+        if (completion) { completion(@[], nil); }
+        return;
+    }
+    if (!self.isInitialized) {
+        if (completion) { completion(nil, @"카카오내비 SDK가 아직 준비되지 않았습니다. 설정에서 앱 키를 확인해 주세요."); }
+        return;
+    }
+    KNSDK *sdk = [KNSDK sharedInstance];
+    if (sdk == nil) {
+        if (completion) { completion(nil, @"KNSDK를 사용할 수 없습니다."); }
+        return;
+    }
+    [sdk reqPoiText:q
+               page:(int)page
+         completion:^(KNError * _Nullable error, NSDictionary * _Nullable result) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error != nil) {
+                if (completion) { completion(nil, [self messageForError:error]); }
+                return;
+            }
+            NSArray<KakaoNaviPlace *> *places = [self parsePlaces:result];
+            if (completion) { completion(places, nil); }
+        });
+    }];
+}
+
+- (NSArray<KakaoNaviPlace *> *)parsePlaces:(nullable NSDictionary *)result {
+    if (![result isKindOfClass:[NSDictionary class]]) { return @[]; }
+
+    // reqPoiText 결과 딕셔너리의 핵심 키는 "poi_list" (SDK 바이너리에서 확인).
+    // 항목 구조는 문서화되어 있지 않아 흔한 키 이름을 방어적으로 읽습니다.
+    NSArray *list = nil;
+    id rawList = result[@"poi_list"];
+    if ([rawList isKindOfClass:[NSArray class]]) {
+        list = (NSArray *)rawList;
+    }
+    if (list == nil) {
+        for (id value in result.allValues) {
+            if ([value isKindOfClass:[NSArray class]] &&
+                [(NSArray *)value count] > 0 &&
+                [[(NSArray *)value firstObject] isKindOfClass:[NSDictionary class]]) {
+                list = (NSArray *)value;
+                break;
+            }
+        }
+    }
+
+    NSMutableArray<KakaoNaviPlace *> *places = [NSMutableArray array];
+    if (![list isKindOfClass:[NSArray class]]) { return places; }
+    for (id item in list) {
+        if (![item isKindOfClass:[NSDictionary class]]) { continue; }
+        KakaoNaviPlace *place = [self placeFromDictionary:(NSDictionary *)item];
+        if (place != nil) { [places addObject:place]; }
+    }
+    return places;
+}
+
+- (nullable KakaoNaviPlace *)placeFromDictionary:(NSDictionary *)dict {
+    NSString *name = [self firstStringIn:dict keys:@[@"name", @"poi_name", @"title", @"place_name"]];
+    NSString *address = [self firstStringIn:dict keys:@[@"address", @"addr", @"new_address", @"road_address", @"road_name", @"desc"]];
+    NSString *poiId = [self firstStringIn:dict keys:@[@"poi_id", @"id", @"poiId"]];
+
+    NSNumber *xNum = [self firstNumberIn:dict keys:@[@"x", @"katec_x", @"katecX", @"front_x", @"center_x"]];
+    NSNumber *yNum = [self firstNumberIn:dict keys:@[@"y", @"katec_y", @"katecY", @"front_y", @"center_y"]];
+    NSNumber *lonNum = [self firstNumberIn:dict keys:@[@"lon", @"lng", @"longitude", @"front_lon", @"center_lon"]];
+    NSNumber *latNum = [self firstNumberIn:dict keys:@[@"lat", @"latitude", @"front_lat", @"center_lat"]];
+
+    KNSDK *sdk = [KNSDK sharedInstance];
+
+    NSInteger kx = 0;
+    NSInteger ky = 0;
+    double lat = 0.0;
+    double lon = 0.0;
+    BOOL haveKatec = NO;
+
+    if (xNum != nil && yNum != nil) {
+        double xd = xNum.doubleValue;
+        double yd = yNum.doubleValue;
+        if (fabs(xd) > 1000.0 && fabs(yd) > 1000.0) {
+            // KATEC 정수 좌표 (약 300k~650k)
+            kx = (NSInteger)llround(xd);
+            ky = (NSInteger)llround(yd);
+            haveKatec = YES;
+        } else if (xd >= 124.0 && xd <= 133.0 && yd >= 33.0 && yd <= 39.0) {
+            lon = xd; lat = yd;             // x=경도, y=위도 (WGS84)
+        } else if (xd >= 33.0 && xd <= 39.0 && yd >= 124.0 && yd <= 133.0) {
+            lat = xd; lon = yd;             // x=위도, y=경도
+        }
+    }
+    if (!haveKatec && (lat == 0.0 || lon == 0.0) && lonNum != nil && latNum != nil) {
+        lon = lonNum.doubleValue;
+        lat = latNum.doubleValue;
+    }
+    if (!haveKatec && lon != 0.0 && lat != 0.0 && sdk != nil) {
+        IntPoint point = [sdk convertWGS84ToKATECWithLongitude:lon latitude:lat];
+        kx = point.x;
+        ky = point.y;
+        haveKatec = (kx != 0 || ky != 0);
+    }
+    if (!haveKatec) { return nil; }
+
+    if ((lat == 0.0 || lon == 0.0) && sdk != nil) {
+        DoublePoint wgs = [sdk convertKATECToWGS84WithX:(SInt32)kx y:(SInt32)ky];
+        lon = wgs.x;
+        lat = wgs.y;
+    }
+
+    if (name.length == 0) {
+        name = (address.length > 0) ? address : @"이름 없는 장소";
+    }
+    return [[KakaoNaviPlace alloc] initWithName:name
+                                        address:(address ?: @"")
+                                          poiId:(poiId ?: @"")
+                                         katecX:kx
+                                         katecY:ky
+                                       latitude:lat
+                                      longitude:lon];
+}
+
+- (nullable NSString *)firstStringIn:(NSDictionary *)dict keys:(NSArray<NSString *> *)keys {
+    for (NSString *key in keys) {
+        id value = dict[key];
+        if ([value isKindOfClass:[NSString class]] && [(NSString *)value length] > 0) {
+            return (NSString *)value;
+        }
+        if ([value isKindOfClass:[NSNumber class]]) {
+            return [(NSNumber *)value stringValue];
+        }
+    }
+    return nil;
+}
+
+- (nullable NSNumber *)firstNumberIn:(NSDictionary *)dict keys:(NSArray<NSString *> *)keys {
+    for (NSString *key in keys) {
+        id value = dict[key];
+        if ([value isKindOfClass:[NSNumber class]]) {
+            return (NSNumber *)value;
+        }
+        if ([value isKindOfClass:[NSString class]]) {
+            NSString *s = [(NSString *)value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (s.length > 0) {
+                NSScanner *scanner = [NSScanner scannerWithString:s];
+                double parsed = 0.0;
+                if ([scanner scanDouble:&parsed]) {
+                    return @(parsed);
+                }
+            }
+        }
+    }
+    return nil;
+}
+
+#pragma mark - Guidance start / stop
+
+- (void)updateFallbackStartLatitude:(double)latitude longitude:(double)longitude {
+    if (latitude != 0.0 && longitude != 0.0 &&
+        latitude >= -90.0 && latitude <= 90.0 &&
+        longitude >= -180.0 && longitude <= 180.0) {
+        self.fallbackLatitude = latitude;
+        self.fallbackLongitude = longitude;
+        self.fallbackStartValid = YES;
+    }
+}
+
+- (void)startGuidanceToPlace:(KakaoNaviPlace *)place
+                  completion:(void (^ _Nullable)(BOOL, NSString * _Nullable))completion {
+    if (!self.isInitialized) {
+        if (completion) { completion(NO, @"카카오내비 SDK가 아직 준비되지 않았습니다. 설정에서 앱 키를 확인해 주세요."); }
+        return;
+    }
+    if (place == nil) {
+        if (completion) { completion(NO, @"목적지 정보가 없습니다."); }
+        return;
+    }
+    KNSDK *sdk = [KNSDK sharedInstance];
+    if (sdk == nil) {
+        if (completion) { completion(NO, @"KNSDK를 사용할 수 없습니다."); }
+        return;
+    }
+    if (self.state == KakaoNaviBridgeStateGuiding || self.state == KakaoNaviBridgeStateRouting) {
+        [self stopGuidance];
+    }
+
+    // 출발지: KNSDK GPS 최근 위치(KATEC) → 없으면 CoreLocation WGS84 변환값.
+    IntPoint startPoint = IntPointMake(0, 0);
+    BOOL hasStart = NO;
+    KNGPSData *gps = sdk.sharedGpsManager.recentGpsData;
+    if (gps != nil && gps.valid && gps.pos.x > 0 && gps.pos.y > 0) {
+        startPoint = IntPointMake((SInt32)llround(gps.pos.x), (SInt32)llround(gps.pos.y));
+        hasStart = YES;
+    } else if (self.fallbackStartValid) {
+        startPoint = [sdk convertWGS84ToKATECWithLongitude:self.fallbackLongitude latitude:self.fallbackLatitude];
+        hasStart = (startPoint.x != 0 || startPoint.y != 0);
+    }
+    if (!hasStart) {
+        if (completion) {
+            completion(NO, @"현재 위치를 확인하지 못했습니다. 위치 권한을 허용하고 실외에서 잠시 뒤 다시 시도해 주세요.");
+        }
+        return;
+    }
+
+    KNPOI *startPoi = [[KNPOI alloc] initWithName:@"현재 위치" x:startPoint.x y:startPoint.y];
+    NSString *goalAddress = place.address.length > 0 ? place.address : @"";
+    KNPOI *goalPoi = [[KNPOI alloc] initWithName:place.name
+                                                x:(SInt32)place.katecX
+                                                y:(SInt32)place.katecY
+                                          address:goalAddress];
+
+    [self setStateAndNotify:KakaoNaviBridgeStateRouting message:nil];
+
+    [sdk makeTripWithStart:startPoi
+                      goal:goalPoi
+                      vias:nil
+                completion:^(KNError * _Nullable error, KNTrip * _Nullable trip) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error != nil || trip == nil) {
+                NSString *msg = error != nil ? [self messageForError:error] : @"경로를 만들지 못했습니다.";
+                [self setStateAndNotify:KakaoNaviBridgeStateReady message:nil];
+                if (completion) { completion(NO, msg); }
+                return;
+            }
+            [self beginGuidanceWithTrip:trip completion:completion];
+        });
+    }];
+}
+
+- (void)beginGuidanceWithTrip:(KNTrip *)trip completion:(void (^ _Nullable)(BOOL, NSString * _Nullable))completion {
+    KNSDK *sdk = [KNSDK sharedInstance];
+    KNDriveGuidance *guidance = sdk != nil ? (KNDriveGuidance *)[sdk sharedGuidance] : nil;
+    if (guidance == nil) {
+        [self setStateAndNotify:KakaoNaviBridgeStateReady message:nil];
+        if (completion) { completion(NO, @"길안내 엔진을 가져오지 못했습니다."); }
+        return;
+    }
+
+    // 테슬라 모델 Y(전기차) 기준 경로 설정.
+    if (trip.routeConfig == nil) {
+        trip.routeConfig = [[KNRouteConfiguration alloc] initWithCarType:KNCarType_1
+                                                                    fuel:KNCarFuel_Electric
+                                                               useHipass:NO
+                                                                   usage:KNCarUsage_Default];
+    }
+
+    guidance.guideStateDelegate = self;
+    guidance.locationGuideDelegate = self;
+    guidance.routeGuideDelegate = self;
+    guidance.safetyGuideDelegate = self;
+    guidance.voiceGuideDelegate = self;
+    guidance.citsGuideDelegate = self;
+
+    KNRoutePriority priority = KNRoutePriority_Recommand;
+    SInt32 avoidOption = (SInt32)KNRouteAvoidOption_None;
+
+    KNNaviView *naviView = [[KNNaviView alloc] initWithGuidance:guidance
+                                                           trip:trip
+                                                    routeOption:priority
+                                                    avoidOption:avoidOption];
+    naviView.guideStateDelegate = self;
+    naviView.stateDelegate = self;
+    [naviView useDarkMode:YES];
+    [naviView sndVolume:0.8f];
+    [naviView fuelType:KNCarFuel_Electric];
+    [naviView carType:KNCarType_1];
+
+    self.currentTrip = trip;
+    self.naviView = naviView;
+    self.lastLocation = nil;
+    self.currentCamera = nil;
+
+    [self setStateAndNotify:KakaoNaviBridgeStateGuiding message:nil];
+    if ([self.delegate respondsToSelector:@selector(bridgeDidAttachNaviView:)]) {
+        [self.delegate bridgeDidAttachNaviView:naviView];
+    }
+    if (completion) { completion(YES, nil); }
+}
+
+- (void)stopGuidance {
+    if (self.isInitialized) {
+        KNSDK *sdk = [KNSDK sharedInstance];
+        KNDriveGuidance *guidance = sdk != nil ? (KNDriveGuidance *)[sdk sharedGuidance] : nil;
+        if (guidance != nil) {
+            // 종료 중 콜백은 받지 않도록 델리게이트를 먼저 해제합니다.
+            guidance.guideStateDelegate = nil;
+            guidance.locationGuideDelegate = nil;
+            guidance.routeGuideDelegate = nil;
+            guidance.safetyGuideDelegate = nil;
+            guidance.voiceGuideDelegate = nil;
+            guidance.citsGuideDelegate = nil;
+            [guidance stop];
+        }
+    }
+    [self teardownNaviView];
+}
+
+- (void)teardownNaviView {
+    KNSDK *sdk = [KNSDK sharedInstance];
+    KNDriveGuidance *guidance = sdk != nil ? (KNDriveGuidance *)[sdk sharedGuidance] : nil;
+    if (guidance != nil) {
+        guidance.guideStateDelegate = nil;
+        guidance.locationGuideDelegate = nil;
+        guidance.routeGuideDelegate = nil;
+        guidance.safetyGuideDelegate = nil;
+        guidance.voiceGuideDelegate = nil;
+        guidance.citsGuideDelegate = nil;
+    }
+
+    if (self.naviView != nil) {
+        KNNaviView *nv = (KNNaviView *)self.naviView;
+        nv.guideStateDelegate = nil;
+        nv.stateDelegate = nil;
+        [nv pauseView];
+        [nv releaseView];
+        [nv removeFromSuperview];
+        self.naviView = nil;
+        if ([self.delegate respondsToSelector:@selector(bridgeDidDetachNaviView)]) {
+            [self.delegate bridgeDidDetachNaviView];
+        }
+    }
+
+    self.currentTrip = nil;
+    self.lastLocation = nil;
+    self.currentCamera = nil;
+
+    if (self.state == KakaoNaviBridgeStateGuiding || self.state == KakaoNaviBridgeStateRouting) {
+        [self setStateAndNotify:(self.isInitialized ? KakaoNaviBridgeStateReady : KakaoNaviBridgeStateIdle) message:nil];
+    }
+    [self notifyCameraInfo:@{@"active": @NO}];
+    [self notifySpeed:0];
+    [self notifyRouteInfoWithDistance:0 time:0];
+}
+
+#pragma mark - Notifications to Swift
+
+- (void)setStateAndNotify:(KakaoNaviBridgeState)state message:(nullable NSString *)message {
+    BOOL changed = (self.state != state);
+    self.state = state;
+    if (changed || message != nil) {
+        if ([self.delegate respondsToSelector:@selector(bridgeDidChangeState:message:)]) {
+            [self.delegate bridgeDidChangeState:state message:message];
+        }
+    }
+}
+
+- (void)notifySpeed:(NSInteger)speedKph {
+    if ([self.delegate respondsToSelector:@selector(bridgeDidUpdateLocationSpeed:)]) {
+        [self.delegate bridgeDidUpdateLocationSpeed:speedKph];
+    }
+}
+
+- (void)notifyCameraInfo:(NSDictionary<NSString *, id> *)info {
+    if ([self.delegate respondsToSelector:@selector(bridgeDidUpdateCameraInfo:)]) {
+        [self.delegate bridgeDidUpdateCameraInfo:info];
+    }
+}
+
+- (void)notifyRouteInfoWithDistance:(NSInteger)distanceM time:(NSInteger)timeS {
+    if ([self.delegate respondsToSelector:@selector(bridgeDidUpdateRouteInfo:)]) {
+        [self.delegate bridgeDidUpdateRouteInfo:@{@"distanceM": @(distanceM), @"timeS": @(timeS)}];
+    }
+}
+
+- (void)writeLog:(NSString *)message {
+    if ([self.delegate respondsToSelector:@selector(bridgeDidLog:)]) {
+        [self.delegate bridgeDidLog:message];
+    }
+}
+
+- (NSString *)messageForError:(nullable KNError *)error {
+    if (error == nil) { return @"알 수 없는 오류"; }
+    NSString *msg = error.msg.length > 0 ? error.msg : @"오류";
+    NSString *code = error.code.length > 0 ? error.code : @"?";
+    if (error.tagMsg.length > 0 && ![error.tagMsg isEqualToString:msg]) {
+        return [NSString stringWithFormat:@"%@ (%@ · %@)", msg, error.tagMsg, code];
+    }
+    return [NSString stringWithFormat:@"%@ (%@)", msg, code];
+}
+
+#pragma mark - Camera (safety) processing
+
+- (void)processSafeties:(nullable NSArray<__kindof KNSafety *> *)safeties {
+    KNSafety_Camera *found = nil;
+    if ([safeties isKindOfClass:[NSArray class]]) {
+        for (KNSafety *safety in safeties) {
+            if (![safety isKindOfClass:[KNSafety class]]) { continue; }
+            if (safety.passed) { continue; }
+            KNSafetyType type = [safety safetyType];
+            if (type == KNSafetyType_Camera || type == KNSafetyType_Section) {
+                if ([safety isKindOfClass:[KNSafety_Camera class]]) {
+                    KNSafety_Camera *camera = (KNSafety_Camera *)safety;
+                    if (camera.speedLimit > 0) {
+                        found = camera;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    self.currentCamera = found;
+    if (found == nil) {
+        [self notifyCameraInfo:@{@"active": @NO}];
+        return;
+    }
+    NSInteger distance = -1;
+    if (self.lastLocation != nil && found.location != nil) {
+        distance = (NSInteger)[self.lastLocation distToLocation:found.location];
+    }
+    [self notifyCamera:found distance:distance];
+}
+
+- (void)notifyCamera:(KNSafety_Camera *)camera distance:(NSInteger)distance {
+    if (camera == nil) {
+        [self notifyCameraInfo:@{@"active": @NO}];
+        return;
+    }
+    NSMutableDictionary<NSString *, id> *info = [NSMutableDictionary dictionary];
+    info[@"active"] = @YES;
+    info[@"limit"] = @(camera.speedLimit);
+    info[@"overspeed"] = @(camera.onViolation);
+    info[@"distanceM"] = @(distance);
+    info[@"variable"] = @(camera.isVariableSpeedLimit);
+    info[@"kind"] = [self kindTextForCamera:camera];
+    if ([camera isKindOfClass:[KNSafety_Section class]]) {
+        KNSafety_Section *section = (KNSafety_Section *)camera;
+        info[@"sectionAverage"] = @(section.sectionAvrSpeed);
+        info[@"remainTime"] = @(section.remainTimeToCutline);
+    }
+    [self notifyCameraInfo:info];
+}
+
+- (NSString *)kindTextForCamera:(KNSafety_Camera *)camera {
+    if ([camera isKindOfClass:[KNSafety_Section class]]) { return @"구간단속"; }
+    KNSafetyCode code = camera.code;
+    if (code == KNSafetyCode_SpeedViolationSection ||
+        code == KNSafetyCode_SpeedViolationSectionHalf ||
+        code == KNSafetyCode_SpeedViolationSectionInCamera ||
+        code == KNSafetyCode_SpeedViolationSectionOutCamera ||
+        code == KNSafetyCode_SpeedViolationSectionInOnlyCamera ||
+        code == KNSafetyCode_SpeedViolationSectionOutOnlyCamera) {
+        return @"구간단속";
+    }
+    if (code == KNSafetyCode_MovableSpeedViolationCamera) { return @"이동식 단속"; }
+    if (code == KNSafetyCode_SignalAndSpeedViolationCamera ||
+        code == KNSafetyCode_SignalViolationCamera ||
+        code == KNSafetyCode_SignalAndSpeedViolationBackwardCamera) {
+        return @"신호·과속 단속";
+    }
+    return @"단속카메라";
+}
+
+- (void)notifyCameraDistanceUpdate {
+    if (self.currentCamera == nil) { return; }
+    NSInteger distance = -1;
+    if (self.lastLocation != nil && self.currentCamera.location != nil) {
+        distance = (NSInteger)[self.lastLocation distToLocation:self.currentCamera.location];
+    }
+    [self notifyCamera:self.currentCamera distance:distance];
+}
+
+#pragma mark - KNGuidance_GuideStateDelegate
+
+- (void)guidanceGuideStarted:(KNGuidance *)aGuidance {
+    [self writeLog:@"길안내를 시작했습니다."];
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidanceGuideStarted:aGuidance];
+    }
+    [self setStateAndNotify:KakaoNaviBridgeStateGuiding message:nil];
+}
+
+- (void)guidanceCheckingRouteChange:(KNGuidance *)aGuidance {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidanceCheckingRouteChange:aGuidance];
+    }
+}
+
+- (void)guidanceOutOfRoute:(KNGuidance *)aGuidance {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidanceOutOfRoute:aGuidance];
+    }
+}
+
+- (void)guidanceRouteUnchanged:(KNGuidance *)aGuidance {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidanceRouteUnchanged:aGuidance];
+    }
+}
+
+- (void)guidance:(KNGuidance *)aGuidance routeUnchangedWithError:(KNError *)aError {
+    [self writeLog:[NSString stringWithFormat:@"경로 확인 오류: %@", [self messageForError:aError]]];
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance routeUnchangedWithError:aError];
+    }
+}
+
+- (void)guidanceRouteChanged:(KNGuidance *)aGuidance {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidanceRouteChanged:aGuidance];
+    }
+}
+
+// KNGuidance_GuideStateDelegate 프로토콜의 정식 선택자.
+- (void)guidanceRouteChanged:(KNGuidance *)aGuidance
+                   fromRoute:(KNRoute *)aFromRoute
+                fromLocation:(KNLocation *)aFromLocation
+                     toRoute:(KNRoute *)aToRoute
+                  toLocation:(KNLocation *)aToLocation
+                      reason:(KNGuideRouteChangeReason)aChangeReason {
+    [self guidanceRouteChanged:aGuidance];
+}
+
+- (void)guidanceGuideEnded:(KNGuidance *)aGuidance {
+    [self writeLog:@"길안내가 종료되었습니다."];
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidanceGuideEnded:aGuidance isShowDriveResultDialog:YES];
+    } else {
+        [self teardownNaviView];
+        if ([self.delegate respondsToSelector:@selector(bridgeDidEndGuidance)]) {
+            [self.delegate bridgeDidEndGuidance];
+        }
+    }
+}
+
+- (void)guidance:(KNGuidance *)aGuidance
+  didUpdateRoutes:(NSArray<KNRoute *> *)aRoutes
+   multiRouteInfo:(KNMultiRouteInfo * _Nullable)aMultiRouteInfo {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance didUpdateRoutes:aRoutes multiRouteInfo:aMultiRouteInfo];
+    }
+}
+
+- (void)guidance:(KNGuidance *)aGuidance didUpdateIndoorRoute:(KNRoute * _Nullable)aRoute {
+    if (aRoute != nil && self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance didUpdateIndoorRoute:aRoute];
+    }
+}
+
+#pragma mark - KNGuidance_LocationGuideDelegate
+
+- (void)guidance:(KNGuidance *)aGuidance didUpdateLocation:(KNGuide_Location *)aLocationGuide {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance didUpdateLocation:aLocationGuide];
+    }
+    if (aLocationGuide.location != nil) {
+        self.lastLocation = aLocationGuide.location;
+    } else if (aLocationGuide.locationForPrimaryRoute != nil) {
+        self.lastLocation = aLocationGuide.locationForPrimaryRoute;
+    }
+
+    KNGPSData *gps = aLocationGuide.gpsMatched != nil ? aLocationGuide.gpsMatched : aLocationGuide.gpsOrigin;
+    if (gps != nil) {
+        [self notifySpeed:(NSInteger)MAX(0, gps.speed)];
+    }
+
+    KNTrip *trip = aGuidance.trip != nil ? aGuidance.trip : self.currentTrip;
+    if (trip != nil) {
+        SInt32 remainDist = [trip remainDist];
+        SInt32 remainTime = [trip remainTime];
+        [self notifyRouteInfoWithDistance:(NSInteger)MAX(0, remainDist) time:(NSInteger)MAX(0, remainTime)];
+    }
+    [self notifyCameraDistanceUpdate];
+}
+
+#pragma mark - KNGuidance_RouteGuideDelegate
+
+- (void)guidance:(KNGuidance *)aGuidance didUpdateRouteGuide:(KNGuide_Route *)aRouteGuide {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance didUpdateRouteGuide:aRouteGuide];
+    }
+}
+
+#pragma mark - KNGuidance_SafetyGuideDelegate
+
+- (void)guidance:(KNGuidance *)aGuidance didUpdateSafetyGuide:(KNGuide_Safety *)aSafetyGuide {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance didUpdateSafetyGuide:aSafetyGuide];
+    }
+    [self processSafeties:aSafetyGuide.safetiesOnGuide];
+}
+
+- (void)guidance:(KNGuidance *)aGuidance didUpdateAroundSafeties:(NSArray<__kindof KNSafety *> *)aSafeties {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance didUpdateAroundSafeties:aSafeties];
+    }
+    KNGuide_Safety *safetyGuide = aGuidance.safetyGuide;
+    if (safetyGuide != nil && safetyGuide.safetiesOnGuide.count > 0) {
+        [self processSafeties:safetyGuide.safetiesOnGuide];
+    } else {
+        [self processSafeties:aSafeties];
+    }
+}
+
+#pragma mark - KNGuidance_VoiceGuideDelegate
+
+- (BOOL)guidance:(KNGuidance *)aGuidance
+    shouldPlayVoiceGuide:(KNGuide_Voice *)aVoiceGuide
+       replaceSndData:(NSData **)aNewData {
+    if (self.naviView != nil) {
+        return [(KNNaviView *)self.naviView guidance:aGuidance shouldPlayVoiceGuide:aVoiceGuide replaceSndData:aNewData];
+    }
+    return YES;
+}
+
+- (void)guidance:(KNGuidance *)aGuidance willPlayVoiceGuide:(KNGuide_Voice *)aVoiceGuide {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance willPlayVoiceGuide:aVoiceGuide];
+    }
+}
+
+- (void)guidance:(KNGuidance *)aGuidance didFinishPlayVoiceGuide:(KNGuide_Voice *)aVoiceGuide {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance didFinishPlayVoiceGuide:aVoiceGuide];
+    }
+}
+
+#pragma mark - KNGuidance_CitsGuideDelegate
+
+- (void)guidance:(KNGuidance *)aGuidance didUpdateCitsGuide:(KNGuide_Cits *)aCitsGuide {
+    if (self.naviView != nil) {
+        [(KNNaviView *)self.naviView guidance:aGuidance didUpdateCitsGuide:aCitsGuide];
+    }
+}
+
+#pragma mark - KNNaviView_GuideStateDelegate
+
+- (void)naviViewGuideEnded:(KNNaviView *)aNaviView {
+    [self writeLog:@"내비 화면이 닫혔습니다."];
+    [self teardownNaviView];
+    if ([self.delegate respondsToSelector:@selector(bridgeDidEndGuidance)]) {
+        [self.delegate bridgeDidEndGuidance];
+    }
+}
+
+- (void)naviViewGuideState:(KNGuideState)aGuideState {
+    if (aGuideState == KNGuideState_OnRouteGuide) {
+        [self setStateAndNotify:KakaoNaviBridgeStateGuiding message:nil];
+    }
+}
+
+#pragma mark - KNNaviView_StateDelegate
+
+- (void)naviViewDidUpdateSndVolume:(float)aVolume {
+}
+
+- (void)naviViewDidUpdateUseDarkMode:(BOOL)aDarkMode {
+}
+
+- (void)naviViewDidUpdateMapCameraMode:(MapViewCameraMode)aMapViewCameraMode {
+}
+
+- (void)naviViewDidMenuItemWithId:(int)aId toggle:(BOOL)aToggle {
+}
+
+- (void)naviViewScreenState:(KNNaviViewState)aKNNaviViewState {
+}
+
+- (void)naviViewPopupOpenCheck:(BOOL)aOpen {
+}
+
+- (void)naviViewIsArrival:(BOOL)aIsArrival {
+}
+
+#pragma mark - KNSDKDelegate
+
+- (void)knsdkFoundUnfinishedTrip:(KNTrip *)aTrip priority:(KNRoutePriority)aPriority avoidOptios:(SInt32)aAvoidOptions {
+    [self writeLog:@"이전 주행 기록이 남아 있습니다."];
+}
+
+- (void)knsdkNeedsLocationAuthorization {
+    [self writeLog:@"위치 권한이 필요합니다."];
+    if ([self.delegate respondsToSelector:@selector(bridgeNeedsLocationAuthorization)]) {
+        [self.delegate bridgeNeedsLocationAuthorization];
+    }
+}
+
+@end
