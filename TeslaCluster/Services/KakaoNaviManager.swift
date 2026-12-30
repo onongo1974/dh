@@ -20,6 +20,15 @@ struct CameraDisplayState: Equatable {
     static let inactive = CameraDisplayState()
 }
 
+/// KNNaviView.h에 공개된 하위 뷰(curDirView / nextDirView / bottomView)의
+/// 윈도우 좌표계 프레임. HUD가 카카오내비 글자·패널과 겹치지 않는 빈 영역을
+/// 계산하는 데 사용합니다.
+struct NaviComponentFrames: Equatable {
+    var curDirection: CGRect = .zero
+    var nextDirection: CGRect = .zero
+    var bottom: CGRect = .zero
+}
+
 /// 카카오 Native App Key 를 기기 Keychain 에만 저장합니다. (공개 저장소·앱 바이너리에 키를 넣지 않음)
 enum KakaoKeyStore {
     private static let service = "com.onongo1974.teslacluster.kakaonavi"
@@ -91,6 +100,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     @Published private(set) var destinationName: String?
     @Published private(set) var isGuidanceActive: Bool = false
     @Published private(set) var logLines: [String] = []
+    @Published private(set) var naviFrames = NaviComponentFrames()
 
     @Published var searchResults: [KakaoNaviPlace] = []
     @Published private(set) var isSearching: Bool = false
@@ -106,6 +116,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     private let bridge = KakaoNaviBridge.shared()
     private let locationManager = CLLocationManager()
     weak var attachedContainer: UIView?
+    private var layoutTimer: Timer?
 
     // MARK: - Init
 
@@ -155,7 +166,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     private func initializeSDK(with key: String) {
         sdkState = .initializing
         appendLog("카카오내비 SDK 인증 중…")
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.1"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.2"
         bridge.initialize(appKey: key, clientVersion: version) { [weak self] success, message in
             guard let self else { return }
             if success {
@@ -309,6 +320,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     }
 
     private func resetGuidanceState(clearDestination: Bool) {
+        stopLayoutTimer()
         isGuidanceActive = false
         camera = .inactive
         gpsSpeedKph = 0
@@ -346,6 +358,44 @@ final class KakaoNaviManager: NSObject, ObservableObject {
             naviView.frame = container.bounds
             naviView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             container.addSubview(naviView)
+        }
+    }
+
+    // MARK: - NaviView component layout
+
+    private func startLayoutTimer() {
+        layoutTimer?.invalidate()
+        layoutTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshNaviFrames()
+            }
+        }
+    }
+
+    private func stopLayoutTimer() {
+        layoutTimer?.invalidate()
+        layoutTimer = nil
+        if naviFrames != NaviComponentFrames() {
+            naviFrames = NaviComponentFrames()
+        }
+    }
+
+    /// KNNaviView.h의 공개 속성(curDirView, nextDirView, bottomView)을 KVC로 읽어
+    /// 윈도우 좌표계 프레임을 갱신합니다. (숨겨진 뷰는 제외)
+    func refreshNaviFrames() {
+        guard let naviView = bridge.naviView, naviView.window != nil else { return }
+        var frames = NaviComponentFrames()
+        if let view = naviView.value(forKey: "curDirView") as? UIView, !view.isHidden, view.alpha > 0.01 {
+            frames.curDirection = view.convert(view.bounds, to: nil)
+        }
+        if let view = naviView.value(forKey: "nextDirView") as? UIView, !view.isHidden, view.alpha > 0.01 {
+            frames.nextDirection = view.convert(view.bounds, to: nil)
+        }
+        if let view = naviView.value(forKey: "bottomView") as? UIView, !view.isHidden, view.alpha > 0.01 {
+            frames.bottom = view.convert(view.bounds, to: nil)
+        }
+        if frames != naviFrames {
+            naviFrames = frames
         }
     }
 
@@ -422,6 +472,8 @@ extension KakaoNaviManager: KakaoNaviBridgeDelegate {
         if let container = attachedContainer {
             attachNaviView(to: container)
         }
+        startLayoutTimer()
+        refreshNaviFrames()
     }
 
     func bridgeDidDetachNaviView() {

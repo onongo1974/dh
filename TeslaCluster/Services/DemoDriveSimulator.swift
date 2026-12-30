@@ -12,16 +12,19 @@ struct DemoDriveSimulator {
         let endKph: Double
     }
 
+    // 가속 → 가속 페달을 떼는 감속(회생제동 초록 호) → 재가속 → 강한 회생제동 → 정지 순서.
+    // 앱을 켜고 약 7.5초 뒤부터 회생제동(음수 powerKw)이 보이도록 구성했습니다.
     private let phases: [Phase] = [
+        Phase(gear: .p, duration: 2.5, startKph: 0, endKph: 0),
+        Phase(gear: .d, duration: 5, startKph: 0, endKph: 50),
+        Phase(gear: .d, duration: 3, startKph: 50, endKph: 42),   // 페달 오프 회생제동(약 -11 kW)
+        Phase(gear: .d, duration: 5, startKph: 42, endKph: 50),
+        Phase(gear: .d, duration: 7, startKph: 50, endKph: 98),
+        Phase(gear: .d, duration: 8, startKph: 98, endKph: 96),
+        Phase(gear: .d, duration: 5, startKph: 96, endKph: 56),   // 강한 회생제동(약 -62 kW)
+        Phase(gear: .d, duration: 6, startKph: 56, endKph: 58),
+        Phase(gear: .d, duration: 5, startKph: 58, endKph: 0),    // 정지 직전까지 회생제동
         Phase(gear: .p, duration: 4, startKph: 0, endKph: 0),
-        Phase(gear: .d, duration: 9, startKph: 0, endKph: 55),
-        Phase(gear: .d, duration: 12, startKph: 55, endKph: 57),
-        Phase(gear: .d, duration: 8, startKph: 57, endKph: 104),
-        Phase(gear: .d, duration: 14, startKph: 104, endKph: 102),
-        Phase(gear: .d, duration: 5, startKph: 102, endKph: 64),
-        Phase(gear: .d, duration: 8, startKph: 64, endKph: 62),
-        Phase(gear: .d, duration: 6, startKph: 62, endKph: 0),
-        Phase(gear: .p, duration: 5, startKph: 0, endKph: 0),
         Phase(gear: .r, duration: 3, startKph: 0, endKph: 6),
         Phase(gear: .r, duration: 2, startKph: 6, endKph: 0),
         Phase(gear: .n, duration: 2.5, startKph: 0, endKph: 0),

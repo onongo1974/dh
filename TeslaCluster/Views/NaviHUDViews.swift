@@ -238,52 +238,90 @@ struct KakaoNaviHostView: UIViewRepresentable {
     }
 }
 
-// MARK: - 속도 + 단속카메라 HUD (왼쪽 위)
+// MARK: - 속도 + 회생제동 원형 게이지 + 단속카메라 HUD
 
-/// 왼쪽 위 오버레이: 큰 현재 속도 + 한국식 빨간 테두리 원형 단속카메라 제한속도 표지.
+/// 회색 원형 게이지 안에 얇은 글씨의 현재 속도를 넣고,
+/// 회생제동(출력 파워 < 0 kW) 강도를 같은 원 위에 초록색 호로 보여 줍니다.
+/// `showsCameraBadge`가 false이면 단속카메라 표지를 그리지 않습니다.
+/// (실제 카카오내비 길안내 중에는 카카오내비 자체 단속 표지와 겹치지 않도록 숨김)
 struct SpeedHUDView: View {
+    /// 게이지 원 지름(pt).
+    static let gaugeDiameter: CGFloat = 110
+    /// 회생제동 호를 100%로 채우는 기준 출력(모델 Y RWD 최대 회생제동 ≈ 65 kW).
+    static let regenFullScaleKw: Double = 65.0
+
     let speedKph: Double
+    /// 양수 = 구동 출력(kW), 음수 = 회생제동(kW).
+    let powerKw: Double
     let camera: CameraDisplayState
     let overspeed: Bool
+    var showsCameraBadge: Bool = true
 
     private var roundedSpeed: Int { Int(speedKph.rounded()) }
 
+    /// 0...1 회생제동 강도. 회생제동이 아니면 0.
+    private var regenRatio: Double {
+        guard powerKw < 0 else { return 0 }
+        return min(max(-powerKw / Self.regenFullScaleKw, 0), 1)
+    }
+
+    private var regenColor: Color { Color(red: 0.18, green: 0.85, blue: 0.42) }
+    private var gaugeTrackColor: Color { Color(white: 0.66).opacity(0.55) }
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            speedPanel
-            CameraLimitBadge(camera: camera, overspeed: overspeed)
+            speedGauge
+            if showsCameraBadge {
+                CameraLimitBadge(camera: camera, overspeed: overspeed)
+            }
         }
     }
 
-    private var speedPanel: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("\(roundedSpeed)")
-                .font(.system(size: 124, weight: .heavy, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .foregroundStyle(overspeed ? Color(red: 1.0, green: 0.42, blue: 0.36) : Color.white)
-                .contentTransition(.numericText())
-                .animation(.easeOut(duration: 0.15), value: roundedSpeed)
-                .layoutPriority(1)
-            Text("km/h")
-                .font(.system(size: 18, weight: .heavy, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.8))
-                .fixedSize()
+    private var speedGauge: some View {
+        ZStack {
+            // 어두운 반투명 바탕 — 어떤 지도 색 위에서도 숫자가 또렷하게
+            Circle()
+                .fill(Color.black.opacity(0.62))
+            // 회색 게이지 원
+            Circle()
+                .stroke(gaugeTrackColor, style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
+            // 회생제동 초록색 호 — 12시 방향에서 시계 방향으로 강도만큼만 채움
+            Circle()
+                .trim(from: 0, to: CGFloat(max(regenRatio, 0.001)))
+                .stroke(regenColor, style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
+                .shadow(color: regenColor.opacity(0.45), radius: 3)
+                .opacity(regenRatio > 0.005 ? 1 : 0)
+                .rotationEffect(.degrees(-90))
+                .animation(.easeOut(duration: 0.18), value: regenRatio)
+            VStack(spacing: -3) {
+                Text("\(roundedSpeed)")
+                    .font(.system(size: 52, weight: .light, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.62)
+                    .foregroundStyle(overspeed ? Color(red: 1.0, green: 0.42, blue: 0.36) : Color.white)
+                    .contentTransition(.numericText())
+                    .animation(.easeOut(duration: 0.15), value: roundedSpeed)
+                Text("km/h")
+                    .font(.system(size: 10.5, weight: .regular, design: .rounded))
+                    .tracking(0.4)
+                    .foregroundStyle(Color.white.opacity(0.55))
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 3)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 0)
-        .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(Color.black.opacity(0.44))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .stroke(Color.white.opacity(0.10), lineWidth: 0.6)
-                )
-        )
+        .frame(width: Self.gaugeDiameter, height: Self.gaugeDiameter)
         .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("속도 \(roundedSpeed) 킬로미터 매 시")
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        var text = "속도 \(roundedSpeed) 킬로미터 매 시"
+        if regenRatio > 0.005 {
+            text += ", 회생제동 \(Int((regenRatio * 100).rounded()))퍼센트"
+        }
+        return text
     }
 }
 
