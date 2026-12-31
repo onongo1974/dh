@@ -548,7 +548,7 @@ struct ClusterTopRightBar: View {
         if isDemo { return Theme.amber }
         switch status {
         case .connected: return Theme.regenGreen
-        case .scanning, .connecting, .pairing: return Theme.amber
+        case .scanning, .connecting, .pairing, .demo: return Theme.amber
         case .failed: return Theme.red
         case .disconnected: return Color.white.opacity(0.35)
         }
