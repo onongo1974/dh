@@ -105,6 +105,10 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 @property (nonatomic, strong, nullable) KNTrip *currentTrip;
 @property (nonatomic, strong, nullable) KNLocation *lastLocation;
 @property (nonatomic, strong, nullable) KNSafety_Camera *currentCamera;
+@property (nonatomic, strong, nullable) KNGuide_Route *lastRouteGuide;
+@property (nonatomic, strong, nullable) KNDirection *currentDirection;
+@property (nonatomic, strong, nullable) KNDirection *nextDirection;
+@property (nonatomic, strong, nullable) KNLane *currentLane;
 
 @property (nonatomic, assign) BOOL lifecycleObserversInstalled;
 
@@ -590,6 +594,15 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     self.naviView = naviView;
     self.lastLocation = nil;
     self.currentCamera = nil;
+    self.lastRouteGuide = nil;
+    self.currentDirection = nil;
+    self.nextDirection = nil;
+    self.currentLane = nil;
+
+    // v3 클러스터: 카카오내비 내장 HUD(파란 TBT 패널·하단 바·메뉴·속도/단속 표지 등)는 숨기고
+    // 지도(경로선·자차·지도 이동/확대)만 남깁니다.
+    [self hideBuiltInOverlays];
+    dispatch_async(dispatch_get_main_queue(), ^{ [self hideBuiltInOverlays]; });
 
     [self setStateAndNotify:KakaoNaviBridgeStateGuiding message:nil];
     if ([self.delegate respondsToSelector:@selector(bridgeDidAttachNaviView:)]) {
@@ -644,6 +657,10 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     self.currentTrip = nil;
     self.lastLocation = nil;
     self.currentCamera = nil;
+    self.lastRouteGuide = nil;
+    self.currentDirection = nil;
+    self.nextDirection = nil;
+    self.currentLane = nil;
 
     if (self.state == KakaoNaviBridgeStateGuiding || self.state == KakaoNaviBridgeStateRouting) {
         [self setStateAndNotify:(self.isInitialized ? KakaoNaviBridgeStateReady : KakaoNaviBridgeStateIdle) message:nil];
@@ -651,6 +668,125 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     [self notifyCameraInfo:@{@"active": @NO}];
     [self notifySpeed:0];
     [self notifyRouteInfoWithDistance:0 time:0];
+    [self notifyTurnGuide:nil];
+}
+
+#pragma mark - Built-in overlay masking (v3 cluster)
+
+- (void)hideBuiltInOverlays {
+    if (self.naviView == nil) { return; }
+    KNNaviView *nv = (KNNaviView *)self.naviView;
+    UIView *mapView = nv.mapView;
+    if (mapView == nil) { return; }
+    for (UIView *sub in nv.subviews) {
+        // 지도(mapView) 자체와 mapView 를 감싸는 조상 뷰만 남기고 나머지 내장 HUD(1·2차 TBT 패널,
+        // 하단 바, 메뉴, 속도·단속 표지, 팝업 등)는 모두 숨깁니다.
+        BOOL hostsMap = (sub == mapView) || [mapView isDescendantOfView:sub];
+        if (hostsMap) {
+            if (sub.hidden) { sub.hidden = NO; }
+            continue;
+        }
+        if (!sub.hidden) { sub.hidden = YES; }
+        if (sub.userInteractionEnabled) { sub.userInteractionEnabled = NO; }
+    }
+    if (mapView.superview == nv && mapView.hidden) {
+        mapView.hidden = NO;
+    }
+}
+
+#pragma mark - Turn-by-turn / lane guide
+
+- (void)notifyTurnGuide:(nullable NSDictionary<NSString *, id> *)info {
+    if (![self.delegate respondsToSelector:@selector(bridgeDidUpdateTurnGuide:)]) { return; }
+    if (info == nil) {
+        [self.delegate bridgeDidUpdateTurnGuide:@{@"rgCode": @(-1), @"distanceM": @(-1), @"lanes": @[]}];
+    } else {
+        [self.delegate bridgeDidUpdateTurnGuide:info];
+    }
+}
+
+- (nullable NSString *)firstNonEmptyString:(nullable NSArray<NSString *> *)strings {
+    if (![strings isKindOfClass:[NSArray class]]) { return nil; }
+    for (id item in strings) {
+        if ([item isKindOfClass:[NSString class]] && [(NSString *)item length] > 0) {
+            return (NSString *)item;
+        }
+    }
+    return nil;
+}
+
+- (void)publishTurnGuide {
+    KNDirection *cur = self.currentDirection;
+    KNDirection *nxt = self.nextDirection;
+    KNLane *lane = self.currentLane;
+
+    NSInteger rgCode = -1;
+    NSInteger distanceM = -1;
+    NSInteger laneDistanceM = -1;
+    NSInteger nextRgCode = -1;
+    NSInteger nextDistanceM = -1;
+    NSString *nodeName = @"";
+    NSString *directionName = @"";
+    NSString *roadName = @"";
+    NSString *nextNodeName = @"";
+    NSString *nextDirectionName = @"";
+
+    if (cur != nil) {
+        rgCode = (NSInteger)cur.rgCode;
+        nodeName = cur.nodeName.length > 0 ? cur.nodeName : @"";
+        NSString *dir = [self firstNonEmptyString:cur.directionNames];
+        directionName = dir != nil ? dir : @"";
+        if (self.lastLocation != nil && cur.location != nil) {
+            distanceM = (NSInteger)[self.lastLocation distToLocation:cur.location];
+        }
+        if (cur.location.roadName.length > 0) { roadName = cur.location.roadName; }
+    }
+    if (roadName.length == 0 && self.lastLocation.roadName.length > 0) {
+        roadName = self.lastLocation.roadName;
+    }
+    if (nxt != nil) {
+        nextRgCode = (NSInteger)nxt.rgCode;
+        nextNodeName = nxt.nodeName.length > 0 ? nxt.nodeName : @"";
+        NSString *nextDir = [self firstNonEmptyString:nxt.directionNames];
+        nextDirectionName = nextDir != nil ? nextDir : @"";
+        if (self.lastLocation != nil && nxt.location != nil) {
+            nextDistanceM = (NSInteger)[self.lastLocation distToLocation:nxt.location];
+        }
+    }
+
+    NSMutableArray<NSDictionary<NSString *, id> *> *laneItems = [NSMutableArray array];
+    if (lane != nil) {
+        if (self.lastLocation != nil && lane.location != nil) {
+            laneDistanceM = (NSInteger)[self.lastLocation distToLocation:lane.location];
+        }
+        for (KNLane_LaneInfo *item in lane.laneInfos) {
+            if (![item isKindOfClass:[KNLane_LaneInfo class]]) { continue; }
+            [laneItems addObject:@{
+                @"turnType": @(item.turnType),
+                @"pocketType": @(item.pocketType),
+                @"busType": @(item.busType),
+                @"facilityType": @(item.facilityType),
+                @"highlightType": @(item.highlightType),
+                @"suggest": @(item.suggest),
+                @"colorType": @(item.colorType)
+            }];
+        }
+    }
+
+    NSDictionary<NSString *, id> *info = @{
+        @"rgCode": @(rgCode),
+        @"distanceM": @(MAX(-1, distanceM)),
+        @"nodeName": nodeName,
+        @"directionName": directionName,
+        @"roadName": roadName,
+        @"laneDistanceM": @(MAX(-1, laneDistanceM)),
+        @"nextRgCode": @(nextRgCode),
+        @"nextNodeName": nextNodeName,
+        @"nextDirectionName": nextDirectionName,
+        @"nextDistanceM": @(MAX(-1, nextDistanceM)),
+        @"lanes": laneItems
+    };
+    [self notifyTurnGuide:info];
 }
 
 #pragma mark - Notifications to Swift
@@ -833,13 +969,11 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 
 - (void)guidanceGuideEnded:(KNGuidance *)aGuidance {
     [self writeLog:@"길안내가 종료되었습니다."];
-    if (self.naviView != nil) {
-        [(KNNaviView *)self.naviView guidanceGuideEnded:aGuidance isShowDriveResultDialog:YES];
-    } else {
-        [self teardownNaviView];
-        if ([self.delegate respondsToSelector:@selector(bridgeDidEndGuidance)]) {
-            [self.delegate bridgeDidEndGuidance];
-        }
+    // v3 클러스터에서는 카카오내비 내장 도착 팝업(하위 뷰)을 숨기므로, 안내 종료 시
+    // naviView 에 넘기지 않고 바로 정리한 뒤 Swift 쪽에 종료를 알립니다.
+    [self teardownNaviView];
+    if ([self.delegate respondsToSelector:@selector(bridgeDidEndGuidance)]) {
+        [self.delegate bridgeDidEndGuidance];
     }
 }
 
@@ -868,6 +1002,8 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     } else if (aLocationGuide.locationForPrimaryRoute != nil) {
         self.lastLocation = aLocationGuide.locationForPrimaryRoute;
     }
+    [self hideBuiltInOverlays];
+    [self publishTurnGuide];
 
     KNGPSData *gps = aLocationGuide.gpsMatched != nil ? aLocationGuide.gpsMatched : aLocationGuide.gpsOrigin;
     if (gps != nil) {
@@ -889,6 +1025,12 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     if (self.naviView != nil) {
         [(KNNaviView *)self.naviView guidance:aGuidance didUpdateRouteGuide:aRouteGuide];
     }
+    [self hideBuiltInOverlays];
+    self.lastRouteGuide = aRouteGuide;
+    self.currentDirection = aRouteGuide.curDirection;
+    self.nextDirection = aRouteGuide.nextDirection;
+    self.currentLane = aRouteGuide.lane;
+    [self publishTurnGuide];
 }
 
 #pragma mark - KNGuidance_SafetyGuideDelegate
@@ -897,6 +1039,7 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     if (self.naviView != nil) {
         [(KNNaviView *)self.naviView guidance:aGuidance didUpdateSafetyGuide:aSafetyGuide];
     }
+    [self hideBuiltInOverlays];
     [self processSafeties:aSafetyGuide.safetiesOnGuide];
 }
 

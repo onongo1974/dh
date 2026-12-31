@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var navi: KakaoNaviManager
     @Environment(\.dismiss) private var dismiss
     @State private var showResetKeyConfirm = false
+    @State private var showDestinationSearch = false
     @State private var kakaoKeyInput = ""
     @State private var showKakaoKey = false
 
@@ -12,6 +13,8 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 vehicleSection
+                navigationSection
+                controlSection
                 kakaoSection
                 connectionSection
                 keySection
@@ -38,6 +41,90 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showDestinationSearch) {
+            DestinationSearchView()
+                .environmentObject(controller)
+                .environmentObject(navi)
+        }
+    }
+
+    // MARK: - 길안내 (목적지 검색 · 종료)
+
+    private var navigationSection: some View {
+        Section {
+            Button {
+                showDestinationSearch = true
+            } label: {
+                Label("목적지 검색 · 길안내 시작", systemImage: "magnifyingglass")
+            }
+
+            if navi.isGuidanceActive || navi.sdkState.isGuiding {
+                Button(role: .destructive) {
+                    navi.stopGuidance()
+                } label: {
+                    Label("길안내 종료", systemImage: "stop.fill")
+                }
+            }
+        } header: {
+            Text("길안내")
+        } footer: {
+            Text("목적지를 검색하면 계기판 화면이 카카오내비 지도로 바뀌고, 왼쪽 클러스터의 TBT 카드·하단 차선 안내가 실제 길안내 정보로 표시됩니다.")
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    // MARK: - 차량 원터치 제어 (v3 클러스터 화면에서 설정 안으로 이동)
+
+    private var controlSection: some View {
+        Section {
+            HStack(spacing: 8) {
+                CompactControlButton(
+                    title: "잠금",
+                    systemImage: lockIcon,
+                    isOn: controller.snapshot.locked ?? false,
+                    tint: Theme.accent
+                ) {
+                    controller.toggleLock()
+                }
+                CompactControlButton(
+                    title: "트렁크",
+                    systemImage: "car.fill",
+                    isOn: controller.snapshot.trunkOpen,
+                    tint: Theme.amber
+                ) {
+                    controller.toggleTrunk()
+                }
+                CompactControlButton(
+                    title: "프렁크",
+                    systemImage: "shippingbox.fill",
+                    isOn: controller.snapshot.frunkOpen,
+                    tint: Theme.amber
+                ) {
+                    controller.openFrunk()
+                }
+                CompactControlButton(
+                    title: "공조",
+                    systemImage: "snowflake",
+                    isOn: controller.snapshot.climateOn,
+                    tint: Theme.accent
+                ) {
+                    controller.toggleClimate()
+                }
+            }
+            .frame(maxWidth: .infinity)
+        } header: {
+            Text("차량 원터치 제어")
+        } footer: {
+            Text("설정이 열려 있을 때만 동작합니다. (데모 모드에서는 가상 상태로 동작)")
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    private var lockIcon: String {
+        if let locked = controller.snapshot.locked {
+            return locked ? "lock.fill" : "lock.open.fill"
+        }
+        return "lock.fill"
     }
 
     // MARK: - Vehicle

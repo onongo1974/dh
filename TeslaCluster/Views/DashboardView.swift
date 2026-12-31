@@ -1,31 +1,41 @@
 import SwiftUI
 
-/// 전체 화면 카카오내비 지도 + 사용자 지정 HUD 레이아웃 (v2).
+/// v3.0.0 — 전체 화면 카카오내비 지도 위에 왼쪽 다크 글래스 클러스터를 얹은 계기판.
 ///
-/// - 지도: 화면 전체 (실제: 카카오내비 KNNaviView, 데모: 가상 지도)
-/// - 데모·대기: 왼쪽 위에 회색 원형 속도·회생제동 게이지 + 단속카메라 표지(빨간 원형) + 초소형 기어·배터리 알약
-/// - 실제 길안내: 카카오내비 TBT 패널·자체 속도/단속 표지·하단 상태바·자차 화살표와 겹치지 않는
-///   상단 빈 영역(중앙)에 원형 게이지 + 기어·배터리 알약을 배치(중복 표지·하단 칩은 숨김)
-/// - 오른쪽 위: 은은하게 떠 있는 설정(⚙️) · 목적지 검색 · 길안내 시작/종료 버튼
-/// - 오른쪽 아래: 차량 원터치 제어(잠금·트렁크·프렁크·공조) 접이식 서랍
+/// - 지도: 화면 전체 (실제: 카카오내비 KNNaviView — 내장 HUD 는 숨기고 지도만, 데모: 가상 지도)
+/// - 왼쪽 ~34%: 검정 → 투명 가로 페이드 패널
+///   · 왼쪽 위: 시간(오후 2:13) · 외기 18°C · 자동차 아이콘 + 실내 22°
+///   · 왼쪽 가운데(80% 컴팩트, 왼쪽 끝에 바짝): 원형 속도계(REGEN/POWER 호 · P R N D 캡슐)
+///   · 게이지 아래: 배터리 % · 주행가능거리 알약
+/// - 지도 영역 위: TBT 카드(320 m / 영동대로) · (실제 길안내 시) 단속카메라 배지 · 하단 차선 안내 알약
+/// - 오른쪽 위: ● BLE 알약 + 설정(⚙️) 버튼
 struct DashboardView: View {
     @EnvironmentObject private var controller: VehicleController
     @EnvironmentObject private var navi: KakaoNaviManager
 
     @State private var showSettings = false
     @State private var showSearch = false
-    @State private var showControls = false
 
     var body: some View {
         GeometryReader { geo in
-            let isLandscape = geo.size.width > geo.size.height
-            let geoOrigin = geo.frame(in: .global).origin
+            let insets = geo.safeAreaInsets
+            let fullWidth = geo.size.width + insets.leading + insets.trailing
+            let fullHeight = geo.size.height + insets.top + insets.bottom
+            let layout = ClusterLayout(size: geo.size, insets: insets, landscape: fullWidth > fullHeight)
+
             ZStack {
                 mapLayer
                     .ignoresSafeArea()
-                hud(isLandscape: isLandscape, size: geo.size, geoOrigin: geoOrigin)
+
+                // 왼쪽 클러스터 페이드 (검정 → 투명 가로 그라디언트)
+                LeftClusterFade(width: layout.fadeWidth)
+                    .ignoresSafeArea()
+
+                clusterHUD(layout: layout)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
+        .background(Color.black)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -141,7 +151,7 @@ struct DashboardView: View {
                     Text("카카오내비 준비됨")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(Theme.textPrimary)
-                    Text("오른쪽 위 돋보기 버튼으로 목적지를 검색하면\n이 화면 전체가 카카오내비 지도로 바뀝니다.")
+                    Text("⚙️ 설정에서 목적지를 검색하면\n이 화면 전체가 카카오내비 지도로 바뀝니다.")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -173,7 +183,7 @@ struct DashboardView: View {
                     Text("카카오내비 지도")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(Theme.textPrimary)
-                    Text("설정에서 카카오 네이티브 앱 키를 입력하면\n이 화면 전체에 전체 화면 길안내 지도가 표시됩니다.\n앱 키 없이도 데모 모드로 HUD 배치를 바로 미리 볼 수 있어요.")
+                    Text("설정에서 카카오 네이티브 앱 키를 입력하면\n이 화면 전체에 카카오내비 지도가 표시됩니다.\n앱 키 없이도 데모 모드로 HUD 배치를 바로 미리 볼 수 있어요.")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -214,191 +224,83 @@ struct DashboardView: View {
         .padding(.horizontal, 24)
     }
 
-    // MARK: - HUD
+    // MARK: - Cluster HUD
 
-    /// HUD 요소 배치 계산 결과(최상단 원형 게이지 그룹의 가로 중심·상단 여백, 하단 컨트롤 여백).
-    private struct GaugeLayout {
-        var centerX: CGFloat = 0
-        var top: CGFloat = 6
-        var bottomInset: CGFloat = 10
-    }
+    @ViewBuilder
+    private func clusterHUD(layout L: ClusterLayout) -> some View {
+        let snapshot = controller.snapshot
+        let demo = controller.isDemoMode
+        let connected = controller.status == .connected
+        let hasVehicleData = demo || connected
 
-    private func hud(isLandscape: Bool, size: CGSize, geoOrigin: CGPoint) -> some View {
-        let realGuiding = isRealGuiding
-        let layout = gaugeLayout(size: size, geoOrigin: geoOrigin, isLandscape: isLandscape, realGuiding: realGuiding)
-        let sidePadding: CGFloat = isLandscape ? 20 : 14
-
-        return ZStack {
-            // 데모·대기: 왼쪽 위 / 실제 길안내: 카카오내비 UI와 겹치지 않는 상단 빈 영역
-            VStack(alignment: realGuiding ? .center : .leading, spacing: 6) {
-                SpeedHUDView(
-                    speedKph: displaySpeed,
-                    powerKw: displayPowerKw,
-                    camera: cameraDisplay,
-                    overspeed: isOverspeed,
-                    showsCameraBadge: !realGuiding
-                )
-                TinyGearBatteryPill(
-                    gear: controller.snapshot.gear,
-                    batteryPercent: batteryPercentValue,
-                    isCharging: controller.snapshot.isCharging,
-                    status: controller.status
-                )
-            }
-            .frame(width: realGuiding ? SpeedHUDView.gaugeDiameter : nil, alignment: realGuiding ? .center : .leading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .offset(
-                x: realGuiding ? layout.centerX - SpeedHUDView.gaugeDiameter / 2 : sidePadding,
-                y: layout.top
+        ZStack {
+            // 1) 왼쪽 위 상태 바 (시간 · 외기 · 실내 온도)
+            ClusterStatusBar(
+                exteriorTempC: hasVehicleData ? snapshot.exteriorTempC : nil,
+                interiorTempC: hasVehicleData ? snapshot.interiorTempC : nil
             )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.leading, L.leadingInset)
+            .padding(.top, L.topInset)
 
-            // 오른쪽 위: 떠 있는 컨트롤
-            VStack(spacing: 10) {
-                FloatingIconButton(systemName: "magnifyingglass", accessibilityLabel: "목적지 검색") {
-                    handleSearchTap()
+            // 2) 원형 속도계 (왼쪽 가운데 · 80% 컴팩트)
+            ClusterSpeedGauge(
+                speedKph: displaySpeed,
+                powerKw: displayPowerKw,
+                gear: hasVehicleData ? snapshot.gear : .unknown,
+                overspeed: isOverspeed,
+                diameter: L.gaugeDiameter
+            )
+            .position(x: L.gaugeCenter.x, y: L.gaugeCenter.y)
+
+            // 3) 배터리 % · 주행가능거리 알약
+            ClusterBatteryPill(
+                batteryPercent: batteryPercentValue,
+                rangeKm: batteryRangeValue,
+                isCharging: snapshot.isCharging,
+                minWidth: L.gaugeDiameter * 0.66
+            )
+            .position(x: L.gaugeCenter.x, y: L.batteryCenterY)
+
+            // 4) TBT 카드 (+ 실제 길안내 중 단속카메라 배지)
+            if let tbt = turnByTurn {
+                VStack(alignment: .leading, spacing: 8) {
+                    ClusterTurnCard(
+                        rgCode: tbt.rgCode,
+                        distanceM: tbt.distanceM,
+                        name: tbt.name,
+                        width: L.tbtWidth
+                    )
+                    if showsCameraBadge {
+                        ClusterCameraBadge(camera: cameraDisplay, overspeed: isOverspeed)
+                    }
                 }
-                FloatingIconButton(systemName: routeButtonIcon, tint: routeButtonTint, accessibilityLabel: routeButtonLabel) {
-                    handleRouteTap()
-                }
-                FloatingIconButton(systemName: "gearshape.fill", accessibilityLabel: "설정 및 페어링") {
-                    showSettings = true
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.leading, L.tbtLeadingX)
+                .padding(.top, L.tbtTopY)
             }
+
+            // 5) 오른쪽 위 BLE 알약 + 설정 버튼
+            ClusterTopRightBar(
+                status: controller.status,
+                isDemo: demo,
+                isGuiding: isRealGuiding,
+                onPillTap: { showSettings = true },
+                onGearTap: { showSettings = true }
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .padding(.trailing, sidePadding)
-            .padding(.top, 6)
+            .padding(.trailing, L.trailingInset)
+            .padding(.top, L.topInset)
 
-            // 하단: 데모/대기 목적지 칩(실제 길안내 중에는 카카오내비 하단 바가 대신 표시) + 차량 제어 서랍
-            VStack(spacing: 8) {
-                if !realGuiding, let chip = routeChipText {
-                    RouteSummaryChip(text: chip, isDemo: controller.isDemoMode)
-                }
-                HStack(alignment: .bottom) {
-                    Spacer()
-                    controlsDrawer
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(.horizontal, sidePadding)
-            .padding(.bottom, realGuiding ? layout.bottomInset : 10)
-        }
-    }
-
-    /// 실제 카카오내비 길안내 중에는 KNNaviView 공개 하위 뷰(curDirView / nextDirView / bottomView)의
-    /// 화면 프레임을 피해 원형 게이지를 배치합니다.
-    /// - 좌우: 왼쪽의 파란 TBT 패널 + 그 오른쪽의 카카오내비 자체 속도/단속 표지 영역을 피하고,
-    ///   오른쪽 위 컨트롤 버튼 열을 피한 가운데
-    /// - 위아래: 상단 여백, 하단 상태바와 자차 화살표 위쪽
-    private func gaugeLayout(size: CGSize, geoOrigin: CGPoint, isLandscape: Bool, realGuiding: Bool) -> GaugeLayout {
-        let diameter = SpeedHUDView.gaugeDiameter
-        let topPadding: CGFloat = isLandscape ? 6 : 8
-        guard realGuiding else { return GaugeLayout(centerX: 0, top: topPadding, bottomInset: 10) }
-
-        let frames = navi.naviFrames
-        func local(_ rect: CGRect) -> CGRect {
-            CGRect(x: rect.minX - geoOrigin.x, y: rect.minY - geoOrigin.y, width: rect.width, height: rect.height)
-        }
-        let cur = frames.curDirection.isEmpty ? .zero : local(frames.curDirection)
-        let next = frames.nextDirection.isEmpty ? .zero : local(frames.nextDirection)
-        let bottom = frames.bottom.isEmpty ? .zero : local(frames.bottom)
-
-        // 오른쪽 위 플로팅 버튼 열(44pt) + 여백
-        let rightReserved: CGFloat = 20 + 44 + 12
-        // 파란 TBT 패널 오른쪽에 붙는 카카오내비 자체 속도·단속 표지 영역(약 130pt)
-        let naviSpeedBadgeReserve: CGFloat = 132
-
-        // 오른쪽 아래 차량 제어 서랍은 카카오내비 하단 상태바 위로 올립니다.
-        let bottomEdge = bottom.height > 1 ? bottom.minY : size.height
-        let bottomInset: CGFloat
-        if bottom.height > 1 {
-            bottomInset = max(10, (size.height - bottom.minY) + 8)
-        } else {
-            bottomInset = isLandscape ? 84 : 10
-        }
-
-        // 게이지(110pt) + 기어·배터리 알약(약 24pt)이 하단 상태바 위에 들어와야 합니다.
-        let maxTop = max(topPadding, bottomEdge - diameter - 30 - 10)
-
-        if isLandscape {
-            let leftBoundary: CGFloat
-            if cur.width > 1 && cur.width < size.width * 0.6 {
-                leftBoundary = max(cur.maxX, next.maxX) + naviSpeedBadgeReserve
-            } else {
-                // 프레임을 아직 읽기 전: IMG_7503 실측 기준 왼쪽 약 37%를 카카오내비 UI가 사용
-                leftBoundary = size.width * 0.37
-            }
-            let rightBoundary = size.width - rightReserved
-            let minCenter = leftBoundary + diameter / 2
-            let maxCenter = max(minCenter, rightBoundary - diameter / 2)
-            let center = min(max((leftBoundary + rightBoundary) / 2, minCenter), maxCenter)
-            return GaugeLayout(centerX: center, top: min(topPadding, maxTop), bottomInset: bottomInset)
-        } else {
-            // 세로 모드: 상단 TBT 배너가 화면 대부분의 너비를 차지하면 그 아래, 아니면 오른쪽 열 왼편.
-            let rightEdgeCenter = max(diameter / 2, size.width - rightReserved - diameter / 2)
-            if cur.width > size.width * 0.5 {
-                let top = min(max(topPadding, cur.maxY + naviSpeedBadgeReserve + 4), maxTop)
-                return GaugeLayout(centerX: rightEdgeCenter, top: top, bottomInset: bottomInset)
-            }
-            if next.width > size.width * 0.5 {
-                let top = min(max(topPadding, next.maxY + 8), maxTop)
-                return GaugeLayout(centerX: rightEdgeCenter, top: top, bottomInset: bottomInset)
-            }
-            return GaugeLayout(centerX: rightEdgeCenter, top: min(topPadding, maxTop), bottomInset: bottomInset)
-        }
-    }
-
-    private var controlsDrawer: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            if showControls {
-                HStack(spacing: 8) {
-                    CompactControlButton(
-                        title: "잠금",
-                        systemImage: lockIcon,
-                        isOn: controller.snapshot.locked ?? false,
-                        tint: Theme.accent
-                    ) {
-                        controller.toggleLock()
-                    }
-                    CompactControlButton(
-                        title: "트렁크",
-                        systemImage: "car.fill",
-                        isOn: controller.snapshot.trunkOpen,
-                        tint: Theme.amber
-                    ) {
-                        controller.toggleTrunk()
-                    }
-                    CompactControlButton(
-                        title: "프렁크",
-                        systemImage: "shippingbox.fill",
-                        isOn: controller.snapshot.frunkOpen,
-                        tint: Theme.amber
-                    ) {
-                        controller.openFrunk()
-                    }
-                    CompactControlButton(
-                        title: "공조",
-                        systemImage: "snowflake",
-                        isOn: controller.snapshot.climateOn,
-                        tint: Theme.accent
-                    ) {
-                        controller.toggleClimate()
-                    }
-                }
-                .transition(.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
-            }
-            HStack {
-                Spacer()
-                FloatingIconButton(
-                    systemName: showControls ? "xmark" : "car.fill",
-                    tint: showControls ? Theme.accent : Color.white,
-                    accessibilityLabel: "차량 제어"
-                ) {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        showControls.toggle()
-                    }
-                }
+            // 6) 하단 차선 안내 알약
+            if let lane = laneGuidance {
+                ClusterLanePill(distanceText: lane.distanceText, lanes: lane.lanes)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .padding(.leading, L.laneLeadingInset)
+                    .padding(.bottom, L.laneBottomInset)
             }
         }
+        .frame(width: L.size.width, height: L.size.height)
     }
 
     // MARK: - Derived HUD values
@@ -410,25 +312,12 @@ struct DashboardView: View {
         return 0
     }
 
-    /// 회생제동 게이지용 출력(kW). 차량 BLE 연결 중에만 실제 값이 있고,
-    /// GPS만으로 길안내 중이거나 차량 미연결이면 0(회색 원만 표시)입니다.
+    /// POWER/REGEN 호용 출력(kW). 차량 BLE 연결 중에만 실제 값이 있고,
+    /// GPS만으로 길안내 중이거나 차량 미연결이면 0(회색 링만 표시)입니다.
     private var displayPowerKw: Double {
         if controller.isDemoMode { return controller.snapshot.powerKw }
         if controller.status == .connected { return controller.snapshot.powerKw }
         return 0
-    }
-
-    private var cameraDisplay: CameraDisplayState {
-        if controller.isDemoMode {
-            return DemoCameraCycle.state(at: controller.snapshot.updatedAt, active: navi.demoGuidanceActive)
-        }
-        return navi.camera
-    }
-
-    private var isOverspeed: Bool {
-        guard cameraDisplay.active else { return false }
-        let speed = displaySpeed.rounded()
-        return Double(speed) > Double(cameraDisplay.limit) + 2 || cameraDisplay.sdkViolation
     }
 
     private var batteryPercentValue: Double? {
@@ -438,80 +327,140 @@ struct DashboardView: View {
         return nil
     }
 
+    private var batteryRangeValue: Double? {
+        if controller.isDemoMode || controller.status == .connected {
+            return controller.snapshot.rangeKm
+        }
+        return nil
+    }
+
+    private var cameraDisplay: CameraDisplayState { navi.camera }
+
+    private var isOverspeed: Bool {
+        guard cameraDisplay.active else { return false }
+        let speed = displaySpeed.rounded()
+        return Double(speed) > Double(cameraDisplay.limit) + 2 || cameraDisplay.sdkViolation
+    }
+
     private var isRealGuiding: Bool {
         navi.isGuidanceActive || navi.sdkState.isGuiding
     }
 
-    private var isRouteActive: Bool {
-        controller.isDemoMode ? navi.demoGuidanceActive : isRealGuiding
+    /// 단속카메라 배지는 실제 길안내 중 안전운전 정보가 있을 때만 표시(데모 목업은 카메라 배지 없음).
+    private var showsCameraBadge: Bool {
+        !controller.isDemoMode && isRealGuiding && cameraDisplay.active
     }
 
-    private var routeButtonIcon: String {
-        isRouteActive ? "stop.fill" : "arrow.triangle.turn.up.right.diamond.fill"
+    private struct TurnDisplay {
+        let rgCode: Int
+        let distanceM: Int
+        let name: String
     }
 
-    private var routeButtonTint: Color {
-        isRouteActive ? Theme.red : Theme.accent
-    }
-
-    private var routeButtonLabel: String {
-        isRouteActive ? "길안내 종료" : "길안내 시작"
-    }
-
-    private var lockIcon: String {
-        if let locked = controller.snapshot.locked {
-            return locked ? "lock.fill" : "lock.open.fill"
-        }
-        return "lock.fill"
-    }
-
-    private var routeChipText: String? {
+    private var turnByTurn: TurnDisplay? {
         if controller.isDemoMode {
             guard navi.demoGuidanceActive else { return nil }
-            return "\(navi.demoDestinationName) · 데모 안내 중"
+            return TurnDisplay(rgCode: DemoGuidanceSample.rgCode,
+                               distanceM: DemoGuidanceSample.distanceM,
+                               name: DemoGuidanceSample.roadName)
         }
         guard isRealGuiding else { return nil }
-        let name = navi.destinationName ?? "길안내 중"
-        var parts: [String] = [name]
-        if navi.remainDistanceM > 0 { parts.append(distanceText(navi.remainDistanceM)) }
-        if navi.remainTimeS > 0 { parts.append(durationText(navi.remainTimeS)) }
-        return parts.joined(separator: " · ")
+        let guide = navi.turnGuide
+        guard guide.rgCode >= 0 else { return nil }
+        var name = guide.displayName
+        if name.isEmpty { name = navi.destinationName ?? "길안내" }
+        return TurnDisplay(rgCode: guide.rgCode, distanceM: guide.distanceM, name: name)
     }
 
-    private func distanceText(_ meters: Int) -> String {
-        if meters >= 1000 { return String(format: "%.1f km", Double(meters) / 1000) }
-        return "\(meters) m"
+    private struct LaneDisplay {
+        let distanceText: String?
+        let lanes: [LaneArrowItem]
     }
 
-    private func durationText(_ seconds: Int) -> String {
-        let minutes = max(1, seconds / 60)
-        if minutes >= 60 { return "\(minutes / 60)시간 \(minutes % 60)분" }
-        return "\(minutes)분"
-    }
-
-    // MARK: - Actions
-
-    private func handleSearchTap() {
+    private var laneGuidance: LaneDisplay? {
         if controller.isDemoMode {
-            showSearch = true
-        } else if navi.hasStoredKey && navi.sdkState.isReady {
-            showSearch = true
-        } else {
-            showSettings = true
+            guard navi.demoGuidanceActive else { return nil }
+            return LaneDisplay(distanceText: "\(DemoGuidanceSample.laneDistanceM)m",
+                               lanes: DemoGuidanceSample.lanes)
         }
+        guard isRealGuiding else { return nil }
+        let guide = navi.turnGuide
+        let items: [LaneArrowItem] = guide.lanes.map { lane in
+            LaneArrowItem(symbol: LaneArrowSymbol.symbol(forTurnType: lane.turnType),
+                          suggested: lane.isSuggested)
+        }
+        guard !items.isEmpty else { return nil }
+        let distText = guide.laneDistanceM >= 0 ? shortDistanceText(guide.laneDistanceM) : nil
+        return LaneDisplay(distanceText: distText, lanes: items)
     }
 
-    private func handleRouteTap() {
-        if controller.isDemoMode {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                navi.demoGuidanceActive.toggle()
-            }
-            return
+    private func shortDistanceText(_ meters: Int) -> String {
+        if meters >= 1000 { return String(format: "%.1fkm", Double(meters) / 1000.0) }
+        return "\(meters)m"
+    }
+}
+
+// MARK: - v3 클러스터 레이아웃 계산
+
+/// 목업 비율을 세이프 에어리어 좌표에 맞춰 계산합니다.
+struct ClusterLayout {
+    let size: CGSize
+    let insets: EdgeInsets
+    let landscape: Bool
+
+    var physicalWidth: CGFloat { size.width + insets.leading + insets.trailing }
+    var physicalHeight: CGFloat { size.height + insets.top + insets.bottom }
+
+    /// 왼쪽 검정 → 투명 페이드 폭. 가로: 화면 폭의 34%, 세로: 60%.
+    var fadeWidth: CGFloat { physicalWidth * (landscape ? 0.34 : 0.60) }
+
+    var leadingInset: CGFloat { landscape ? 18 : 14 }
+    var trailingInset: CGFloat { landscape ? 16 : 12 }
+    var topInset: CGFloat { landscape ? 8 : 10 }
+    var laneBottomInset: CGFloat { landscape ? 12 : 16 }
+
+    /// 컴팩트 원형 게이지 지름 (화면 높이의 약 52% — 목업 비율의 80% 축소 스케일).
+    var gaugeDiameter: CGFloat {
+        if landscape {
+            return min(max(size.height * 0.52, 168), 250)
         }
-        if isRealGuiding {
-            navi.stopGuidance()
-            return
+        return min(max(size.width * 0.50, 150), 230)
+    }
+
+    /// 게이지 중심: 왼쪽 끝(안전 영역)에 18pt 만 띄우고 세로 가운데.
+    var gaugeCenter: CGPoint {
+        CGPoint(x: leadingInset + gaugeDiameter / 2,
+                y: landscape ? size.height * 0.50 : size.height * 0.40)
+    }
+
+    var batteryCenterY: CGFloat {
+        gaugeCenter.y + gaugeDiameter / 2 + (landscape ? size.height * 0.115 : 42)
+    }
+
+    /// 물리 화면 왼쪽 끝 기준 좌표 → 세이프 에어리어 좌표.
+    var mapLeftEdge: CGFloat { fadeWidth - insets.leading }
+
+    var tbtLeadingX: CGFloat {
+        if landscape {
+            return max(mapLeftEdge + 16, leadingInset)
         }
-        handleSearchTap()
+        return max((size.width - tbtWidth) / 2, leadingInset)
+    }
+
+    var tbtTopY: CGFloat {
+        landscape ? size.height * 0.115 : topInset + 46
+    }
+
+    var tbtWidth: CGFloat {
+        if landscape {
+            let available = size.width - tbtLeadingX - trailingInset
+            let preferred = physicalWidth * 0.28
+            return min(max(210, preferred), max(210, available))
+        }
+        return min(300, size.width - 2 * leadingInset)
+    }
+
+    var laneLeadingInset: CGFloat {
+        landscape ? mapLeftEdge : 0
     }
 }

@@ -21,12 +21,46 @@ struct CameraDisplayState: Equatable {
 }
 
 /// KNNaviView.h에 공개된 하위 뷰(curDirView / nextDirView / bottomView)의
-/// 윈도우 좌표계 프레임. HUD가 카카오내비 글자·패널과 겹치지 않는 빈 영역을
-/// 계산하는 데 사용합니다.
+/// 윈도우 좌표계 프레임. (v3 클러스터에서는 내장 HUD를 숨기므로 참고·로그용으로만 유지)
 struct NaviComponentFrames: Equatable {
     var curDirection: CGRect = .zero
     var nextDirection: CGRect = .zero
     var bottom: CGRect = .zero
+}
+
+/// 차선 안내 한 칸 (KNLane_LaneInfo 의 SInt8 필드를 그대로 옮긴 값).
+/// turnType 은 공개 열거형이 없어 비트마스크로 추정합니다: 1=좌회전, 2=직진, 4=우회전, 8=유턴.
+struct LaneGuidance: Equatable {
+    var turnType: Int = 0
+    var suggest: Bool = false
+    var highlightType: Int = 0
+
+    var isSuggested: Bool { suggest || highlightType > 0 }
+}
+
+/// 회전 안내(TBT)·차선 안내 상태. KNGuidance_RouteGuideDelegate → KNNaviBridge 가 채워 줍니다.
+struct TurnGuideState: Equatable {
+    var rgCode: Int = -1
+    var distanceM: Int = -1
+    var nodeName: String = ""
+    var directionName: String = ""
+    var roadName: String = ""
+    var laneDistanceM: Int = -1
+    var nextRgCode: Int = -1
+    var nextNodeName: String = ""
+    var nextDirectionName: String = ""
+    var nextDistanceM: Int = -1
+    var lanes: [LaneGuidance] = []
+
+    var isActive: Bool { rgCode >= 0 || !lanes.isEmpty }
+
+    /// TBT 카드에 표시할 도로/다음 회전 이름.
+    /// 우선순위: 노드명(교차로·도로명) → 방면명칭 → 도로명.
+    var displayName: String {
+        if !nodeName.isEmpty { return nodeName }
+        if !directionName.isEmpty { return directionName }
+        return roadName
+    }
 }
 
 /// 카카오 Native App Key 를 기기 Keychain 에만 저장합니다. (공개 저장소·앱 바이너리에 키를 넣지 않음)
@@ -101,6 +135,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     @Published private(set) var isGuidanceActive: Bool = false
     @Published private(set) var logLines: [String] = []
     @Published private(set) var naviFrames = NaviComponentFrames()
+    @Published private(set) var turnGuide = TurnGuideState()
 
     @Published var searchResults: [KakaoNaviPlace] = []
     @Published private(set) var isSearching: Bool = false
@@ -166,7 +201,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     private func initializeSDK(with key: String) {
         sdkState = .initializing
         appendLog("카카오내비 SDK 인증 중…")
-        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "2.0.2"
+        let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.0.0"
         bridge.initialize(appKey: key, clientVersion: version) { [weak self] success, message in
             guard let self else { return }
             if success {
@@ -326,6 +361,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
         gpsSpeedKph = 0
         remainDistanceM = 0
         remainTimeS = 0
+        if turnGuide != TurnGuideState() { turnGuide = TurnGuideState() }
         if clearDestination {
             destinationName = nil
         }
@@ -359,14 +395,23 @@ final class KakaoNaviManager: NSObject, ObservableObject {
             naviView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             container.addSubview(naviView)
         }
+        // 내장 HUD(파란 TBT 패널·하단 바·메뉴·속도/단속 표지)를 즉시 숨겨 지도만 남깁니다.
+        bridge.hideBuiltInOverlays()
+    }
+
+    /// KNNaviView 내장 HUD가 다시 보이지 않도록 주기적으로 다시 숨깁니다.
+    func enforceClusterOverlay() {
+        guard let naviView = bridge.naviView, naviView.superview != nil else { return }
+        bridge.hideBuiltInOverlays()
     }
 
     // MARK: - NaviView component layout
 
     private func startLayoutTimer() {
         layoutTimer?.invalidate()
-        layoutTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+        layoutTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
             Task { @MainActor in
+                self?.enforceClusterOverlay()
                 self?.refreshNaviFrames()
             }
         }
@@ -467,6 +512,32 @@ extension KakaoNaviManager: KakaoNaviBridgeDelegate {
         if remainTimeS != time { remainTimeS = time }
     }
 
+    func bridge(didUpdateTurnGuide info: [String: Any]) {
+        let rgCode = Self.intValue(info["rgCode"], fallback: -1)
+        let laneDicts = (info["lanes"] as? [[String: Any]]) ?? []
+        let lanes: [LaneGuidance] = laneDicts.map { dict in
+            LaneGuidance(
+                turnType: Self.intValue(dict["turnType"]),
+                suggest: Self.intValue(dict["suggest"]) > 0,
+                highlightType: Self.intValue(dict["highlightType"])
+            )
+        }
+        let next = TurnGuideState(
+            rgCode: rgCode,
+            distanceM: Self.intValue(info["distanceM"], fallback: -1),
+            nodeName: (info["nodeName"] as? String) ?? "",
+            directionName: (info["directionName"] as? String) ?? "",
+            roadName: (info["roadName"] as? String) ?? "",
+            laneDistanceM: Self.intValue(info["laneDistanceM"], fallback: -1),
+            nextRgCode: Self.intValue(info["nextRgCode"], fallback: -1),
+            nextNodeName: (info["nextNodeName"] as? String) ?? "",
+            nextDirectionName: (info["nextDirectionName"] as? String) ?? "",
+            nextDistanceM: Self.intValue(info["nextDistanceM"], fallback: -1),
+            lanes: lanes
+        )
+        if turnGuide != next { turnGuide = next }
+    }
+
     func bridge(didAttachNaviView naviView: UIView) {
         isGuidanceActive = true
         if let container = attachedContainer {
@@ -474,6 +545,7 @@ extension KakaoNaviManager: KakaoNaviBridgeDelegate {
         }
         startLayoutTimer()
         refreshNaviFrames()
+        bridge.hideBuiltInOverlays()
     }
 
     func bridgeDidDetachNaviView() {

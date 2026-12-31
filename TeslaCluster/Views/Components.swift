@@ -114,6 +114,44 @@ struct TireTile: View {
     }
 }
 
+/// Compact one-touch control button (설정 화면의 차량 제어용).
+struct CompactControlButton: View {
+    let title: String
+    let systemImage: String
+    let isOn: Bool
+    let tint: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(isOn ? tint : Color.white)
+                Text(title)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.78))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(isOn ? tint.opacity(0.18) : Color.black.opacity(0.30))
+                }
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isOn ? tint.opacity(0.55) : Color.white.opacity(0.12), lineWidth: 0.6)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+}
+
 /// Bottom one-touch control button.
 struct ControlButton: View {
     let title: String

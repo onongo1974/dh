@@ -73,6 +73,14 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
 - (void)bridgeDidUpdateRouteInfo:(NSDictionary<NSString *, id> *)info
     NS_SWIFT_NAME(bridge(didUpdateRouteInfo:));
 
+/// 회전 안내(TBT)·차선 안내 정보 갱신 (KNGuide_Route.curDirection / nextDirection / lane).
+/// 키: rgCode(Int, -1=없음), distanceM(Int, -1=모름), nodeName(String), directionName(String),
+///     roadName(String), laneRgCode(Int), laneDistanceM(Int, -1=모름),
+///     nextRgCode(Int), nextNodeName(String), nextDirectionName(String), nextDistanceM(Int, -1=모름),
+///     lanes(Array of Dictionary: turnType, pocketType, busType, facilityType, highlightType, suggest, colorType)
+- (void)bridgeDidUpdateTurnGuide:(NSDictionary<NSString *, id> *)info
+    NS_SWIFT_NAME(bridge(didUpdateTurnGuide:));
+
 /// KNNaviView(전체 화면 지도)가 만들어졌을 때. 호스트 뷰에 붙여 달라는 신호.
 - (void)bridgeDidAttachNaviView:(UIView *)naviView
     NS_SWIFT_NAME(bridge(didAttachNaviView:));
@@ -128,6 +136,10 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
 
 /// 길안내를 종료하고 KNNaviView를 제거합니다.
 - (void)stopGuidance NS_SWIFT_NAME(stopGuidance());
+
+/// KNNaviView 내장 HUD(1·2차 TBT 패널, 하단 바, 메뉴, 속도·단속 표지 등)를 숨겨
+/// 지도(경로선·자차·지도 이동/확대)만 남깁니다. KNNaviView.mapView 는 그대로 표시합니다.
+- (void)hideBuiltInOverlays NS_SWIFT_NAME(hideBuiltInOverlays());
 
 /// KNSDK GPS가 아직 위치를 못 잡았을 때 쓸 출발지(WGS84). CoreLocation 위치로 갱신.
 - (void)updateFallbackStartLatitude:(double)latitude
