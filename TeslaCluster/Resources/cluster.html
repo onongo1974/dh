@@ -2,10 +2,14 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
+  <meta name="color-scheme" content="dark" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>MyNv</title>
   <style>
     :root {
+      /* 가로(주행) 계기판은 아이폰 시스템 테마(라이트 모드)와 무관하게 항상 다크 모드 고정.
+         (세로 경로 선택 화면의 밝은 카카오내비 스타일은 그대로 유지) */
+      color-scheme: dark;
       --bg-page: #0b0d12;
       --panel-bg: #141821;
       --panel-border: rgba(255, 255, 255, 0.1);
@@ -34,6 +38,15 @@
       color: var(--text-main);
       font-family: var(--font);
       overflow-x: hidden;
+    }
+    html {
+      color-scheme: only dark;
+      background: #000000;
+    }
+    /* 가로 주행 화면(앱 모드·세로 아님)은 다크 배경 고정 */
+    body.app-mode:not(.mode-portrait) {
+      background: transparent;
+      color: #f4f6fb;
     }
 
     body {

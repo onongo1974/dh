@@ -624,6 +624,9 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
                                                     avoidOption:avoidOption];
     naviView.guideStateDelegate = self;
     naviView.stateDelegate = self;
+    // 가로(주행) 클러스터는 아이폰 시스템 테마(라이트 모드)와 무관하게 항상 다크 모드 고정.
+    // KNNaviView 다크 모드를 강제로 켜서 지도 타일·경로선이 항상 야간 테마로 렌더링되게 합니다.
+    // (KNSDK 에 다크/라이트 전환 API 가 있어도 여기서는 절대 라이트로 바꾸지 않습니다.)
     [naviView useDarkMode:YES];
     [naviView sndVolume:0.8f];
     [naviView fuelType:KNCarFuel_Electric];

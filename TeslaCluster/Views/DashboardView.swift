@@ -27,6 +27,7 @@ struct DashboardView: View {
                 .ignoresSafeArea()
         }
         .background(Color.black.ignoresSafeArea())
+        // 가로(주행) 모드는 시스템 테마와 무관하게 항상 다크 고정 (Info.plist UIUserInterfaceStyle=Dark 포함)
         .preferredColorScheme(.dark)
         .statusBarHidden(true)
         .sheet(isPresented: $showSettings) {

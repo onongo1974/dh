@@ -668,6 +668,8 @@ struct ClusterWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
+        // 가로(주행) 클러스터는 아이폰 시스템 테마(라이트 모드)와 무관하게 항상 다크 모드 고정.
+        webView.overrideUserInterfaceStyle = .dark
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
