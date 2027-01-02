@@ -21,6 +21,9 @@ final class TeslaDispatcher {
     private var listenTask: Task<Void, Never>?
     private var sessions: [TeslaDomain: DomainSessionState] = [:]
     private var handlers: [ReceiverKey: ResponseReceiver] = [:]
+    /// Diagnostic flood control for the session handshake: key -> number of times
+    /// that kind of reply has been seen during the current handshake.
+    private var handshakeLogCounts: [String: Int] = [:]
     
     init(
         connector: VehicleConnector,
@@ -63,45 +66,84 @@ final class TeslaDispatcher {
             return
         }
 
+        lock.withLock { handshakeLogCounts.removeAll() }
         Log.info("Starting session for domain \(domain)")
         // Bound the handshake by the configured timeout. Upstream retried
         // forever when the vehicle (infotainment asleep) never answered.
         let deadline = Date().addingTimeInterval(max(1, timeout))
         let startedAt = Date()
+        var attempt = 0
         while true {
             let remaining = deadline.timeIntervalSinceNow
             if remaining <= 0 {
-                Log.error("Session handshake timed out for domain \(domain) after \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
+                let elapsed = Int(Date().timeIntervalSince(startedAt) * 1000)
+                Log.error("Session handshake timed out for domain \(domain) after \(elapsed)ms (attempts=\(attempt))")
                 throw TeslaError.timeout
             }
+            attempt += 1
+            let cycleStart = Date()
             let receiver = try await requestSessionInfo(domain: domain, publicKey: privateKey.publicKey)
             defer { receiver.close() }
+            var reply: UniversalMessage_RoutableMessage? = nil
 
             do {
-                _ = try await receiver.messages().firstValue(timeout: min(connector.retryInterval, max(0.2, remaining)))
-                if session.isReady {
-                    Log.info("Session established for domain \(domain) in \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
-                    return
-                }
-                Log.info("Session handshake awaiting session info for domain \(domain)")
+                reply = try await receiver.messages().firstValue(
+                    timeout: min(connector.retryInterval, max(0.2, remaining))
+                )
             } catch {
                 if session.isReady {
                     Log.info("Session established for domain \(domain) in \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
                     return
                 }
-                if !shouldRetry(error) {
-                    if (error as? TeslaError) == .timeout {
-                        Log.debug("Session handshake timeout, retrying domain \(domain)")
-                        continue
-                    }
-                    Log.error("Session setup failed for domain \(domain):", Log.errorSummary(error))
+                if let teslaError = error as? TeslaError, teslaError == .timeout {
+                    Log.debug("Session handshake no reply yet for domain \(domain) (attempt \(attempt))")
+                } else if shouldRetry(error) {
+                    Log.debug("Session handshake retrying for domain \(domain):", Log.errorSummary(error))
+                } else {
+                    Log.error("Session setup failed for domain \(domain) (attempt \(attempt), \(Int(Date().timeIntervalSince(startedAt) * 1000))ms):", Log.errorSummary(error))
                     throw error
                 }
-                Log.debug("Session handshake retrying for domain \(domain)")
+            }
+
+            if session.isReady {
+                Log.info("Session established for domain \(domain) in \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
+                return
+            }
+
+            if let reply {
+                // Official Go client (dispatcher.tryStartSession) runs protocol.GetError(reply)
+                // and aborts the handshake on a vehicle fault or a non-OK SessionInfo status
+                // instead of silently spinning until the timeout. Mirror that here.
+                let replyError = vehicleFaultError(from: reply)
+                logHandshakeReply(reply, domain: domain, attempt: attempt, derivedError: replyError)
+                if let replyError {
+                    if shouldRetry(replyError) {
+                        Log.debug("Session handshake temporary fault for domain \(domain), retrying:", Log.errorSummary(replyError))
+                    } else {
+                        Log.error("Session handshake rejected for domain \(domain) after \(Int(Date().timeIntervalSince(startedAt) * 1000))ms (attempt \(attempt)):", Log.errorSummary(replyError))
+                        throw replyError
+                    }
+                } else {
+                    // A clean reply that was not the session info itself (e.g. a session-info
+                    // message arriving as a follow-up). Give it up to retryInterval to become
+                    // ready before asking again, like the Go client's readySignal wait.
+                    let wait = min(connector.retryInterval, max(0, deadline.timeIntervalSinceNow))
+                    if await waitForSessionReady(session, maxWait: wait) {
+                        Log.info("Session established for domain \(domain) in \(Int(Date().timeIntervalSince(startedAt) * 1000))ms")
+                        return
+                    }
+                    let gate = handshakeLogAllowed("awaiting:\(domain.rawValue)")
+                    if gate.allowed {
+                        Log.info("Session handshake awaiting session info for domain \(domain) (attempt \(attempt), payload=\(payloadSummary(reply)), sigType=\(sigTypeSummary(reply)), fault=\(reply.signedMessageStatus.signedMessageFault.rawValue))")
+                    }
+                }
             }
 
             try Task.checkCancellation()
-            let sleep = min(connector.retryInterval, max(0, deadline.timeIntervalSinceNow))
+            // Keep one attempt per retryInterval overall: the reply wait above already
+            // consumed part of the interval.
+            let slept = Date().timeIntervalSince(cycleStart)
+            let sleep = min(connector.retryInterval, max(0, deadline.timeIntervalSinceNow)) - slept
             if sleep > 0 {
                 try await Task.sleep(nanoseconds: UInt64(sleep * 1_000_000_000))
             }
@@ -150,7 +192,7 @@ final class TeslaDispatcher {
 
         let requestID = lock.withLock { sessions[domain]?.requestID(for: command) } ?? Data()
         let key = ReceiverKey(address: routingAddress, uuid: receiverUUID, domain: domain)
-        let receiver = ResponseReceiver(key: key, requestID: requestID, dispatcher: self)
+        let receiver = ResponseReceiver(key: key, requestID: requestID, requestUUID: uuid, dispatcher: self)
         lock.withLock {
             handlers[key] = receiver
         }
@@ -184,7 +226,7 @@ final class TeslaDispatcher {
             if Task.isCancelled { return }
             do {
                 let message = try UniversalMessage_RoutableMessage(serializedBytes: bytes)
-                process(message)
+                process(message, rawBytes: bytes)
             } catch {
                 Log.debug("Failed to parse inbound message:", Log.errorSummary(error))
                 continue
@@ -192,7 +234,7 @@ final class TeslaDispatcher {
         }
     }
 
-    private func process(_ inbound: UniversalMessage_RoutableMessage) {
+    private func process(_ inbound: UniversalMessage_RoutableMessage, rawBytes: Data = Data()) {
         var message = inbound
         var key = receiverKey(for: message)
 
@@ -211,16 +253,16 @@ final class TeslaDispatcher {
                 return sameDomain.count == 1 ? sameDomain.first : nil
             }
             if let key {
-                Log.info("Inbound matched by fallback: domain=\(key.domain), requestUuid=\(message.requestUuid.count)B, address=\(message.toDestination.routingAddress.count)B")
+                Log.info("Inbound matched by fallback: domain=\(key.domain), requestUuid=\(message.requestUuid.count)B, address=\(message.toDestination.routingAddress.count)B, payload=\(payloadSummary(message)), sigType=\(sigTypeSummary(message)), fault=\(message.signedMessageStatus.signedMessageFault.rawValue)")
             }
         }
 
         guard let key, let handler = lock.withLock({ handlers[key] }) else {
-            Log.error("Inbound message dropped: no handler, domain=\(message.fromDestination.domain), fault=\(message.signedMessageStatus.signedMessageFault.rawValue), requestUuid=\(message.requestUuid.count)B, address=\(message.toDestination.routingAddress.count)B")
+            Log.error("Inbound message dropped: no handler, domain=\(message.fromDestination.domain), payload=\(payloadSummary(message)), sigType=\(sigTypeSummary(message)), opStatus=\(message.signedMessageStatus.operationStatus.rawValue), fault=\(message.signedMessageStatus.signedMessageFault.rawValue), requestUuid=\(message.requestUuid.count)B, address=\(message.toDestination.routingAddress.count)B")
             return
         }
 
-        checkForSessionUpdate(message: message, handler: handler)
+        checkForSessionUpdate(message: message, handler: handler, rawBytes: rawBytes)
 
         do {
             if case .aesGcmResponseData? = message.signatureData.sigType {
@@ -240,7 +282,7 @@ final class TeslaDispatcher {
             // vehicle fault (e.g. fault 28 REQUIRES_RESPONSE_ENCRYPTION or
             // fault 25 RESPONSE_MTU_EXCEEDED) reaches the caller as a fault
             // code instead of hiding behind a 10s timeout.
-            Log.error("Process response failed for domain \(key.domain) (fault=\(inbound.signedMessageStatus.signedMessageFault.rawValue), yielding raw):", Log.errorSummary(error))
+            Log.error("Process response failed for domain \(key.domain) (fault=\(inbound.signedMessageStatus.signedMessageFault.rawValue), payload=\(payloadSummary(inbound)), sigType=\(sigTypeSummary(inbound)), yielding raw):", Log.errorSummary(error))
             handler.yield(inbound)
         }
     }
@@ -263,33 +305,77 @@ final class TeslaDispatcher {
     
     private func checkForSessionUpdate(
         message: UniversalMessage_RoutableMessage,
-        handler: ResponseReceiver
+        handler: ResponseReceiver,
+        rawBytes: Data = Data()
     ) {
+        let domain = handler.key.domain
+        let session = lock.withLock { sessions[domain] }
+        let sessionReady = session?.isReady ?? false
+        let faultRaw = message.signedMessageStatus.signedMessageFault.rawValue
+        let opRaw = message.signedMessageStatus.operationStatus.rawValue
+
         guard case .sessionInfo(let encodedInfo)? = message.payload else {
-            return
-        }
-        guard !handler.expired(maxLatency: connector.allowedLatency) else {
-            Log.debug("Session info arrived but handler expired")
-            return
-        }
-        guard case .sessionInfoTag(let sessionInfoTag)? = message.signatureData.sigType else {
+            // Every non-session-info reply during the handshake used to vanish
+            // without a trace (the caller only saw "awaiting session info").
+            if !sessionReady {
+                let gate = handshakeLogAllowed("payload:\(domain.rawValue)")
+                if gate.allowed {
+                    Log.error("Handshake reply is not sessionInfo #\(gate.count) domain=\(domain) payload=\(payloadSummary(message)) sigType=\(sigTypeSummary(message)) opStatus=\(opRaw) fault=\(faultRaw) requestUuid=\(message.requestUuid.count)B toAddress=\(message.toDestination.routingAddress.count)B fromAddress=\(message.fromDestination.routingAddress.count)B hasSessionInfoTag=\(hasSessionInfoTag(message)) raw=\(Log.dataSummary(rawBytes, maxBytes: 96))")
+                }
+            }
             return
         }
 
-        let domain = handler.key.domain
-        guard let session = lock.withLock({ sessions[domain] }) else {
+        guard !handler.expired(maxLatency: connector.allowedLatency) else {
+            let ageMs = Int(Date().timeIntervalSince(handler.sentAt) * 1000)
+            let gate = handshakeLogAllowed("expired:\(domain.rawValue)")
+            if gate.allowed {
+                Log.error("Session info discarded (handler expired) #\(gate.count) domain=\(domain) age=\(ageMs)ms maxLatency=\(Int(connector.allowedLatency * 1000))ms requestUuid=\(message.requestUuid.count)B sessionInfo=\(encodedInfo.count)B sigType=\(sigTypeSummary(message)) fault=\(faultRaw)")
+            }
+            return
+        }
+
+        guard case .sessionInfoTag(let sessionInfoTag)? = message.signatureData.sigType else {
+            let gate = handshakeLogAllowed("tag:\(domain.rawValue)")
+            if gate.allowed {
+                Log.error("Session info missing sessionInfoTag #\(gate.count) domain=\(domain) sigType=\(sigTypeSummary(message)) payload=\(payloadSummary(message)) opStatus=\(opRaw) fault=\(faultRaw) requestUuid=\(message.requestUuid.count)B hasSessionInfoTag=\(hasSessionInfoTag(message)) sessionInfo=\(encodedInfo.count)B raw=\(Log.dataSummary(rawBytes, maxBytes: 96))")
+            }
+            return
+        }
+
+        guard let session else {
+            Log.error("Session info arrived for unregistered session domain=\(domain) sessionInfo=\(encodedInfo.count)B")
+            return
+        }
+
+        // protocol.md: TAG_CHALLENGE is the UUID of the session info request.
+        // Vehicles normally echo it in request_uuid (official dispatcher.go uses
+        // message.GetRequestUuid()). VCSEC does not always populate request_uuid
+        // on responses, so if the echo is missing, verify against the UUID we
+        // actually sent for this request.
+        let challenge: Data
+        if !message.requestUuid.isEmpty {
+            challenge = message.requestUuid
+        } else if !handler.requestUUID.isEmpty {
+            challenge = handler.requestUUID
+            Log.info("Session info requestUuid empty, using sent UUID as challenge domain=\(domain) challenge=\(Log.dataSummary(challenge))")
+        } else {
+            Log.error("Session info has neither requestUuid nor sent UUID domain=\(domain) sessionInfo=\(encodedInfo.count)B tagLen=\(sessionInfoTag.tag.count)B")
             return
         }
 
         do {
             try session.processHello(
-                challenge: message.requestUuid,
+                challenge: challenge,
                 encodedInfo: encodedInfo,
                 tag: sessionInfoTag.tag
             )
-            Log.info("Session info processed for domain \(domain)")
+            Log.info("Session info processed for domain \(domain) (challenge=\(Log.dataSummary(challenge)), tagLen=\(sessionInfoTag.tag.count)B, sessionInfo=\(encodedInfo.count)B)")
         } catch {
-            Log.error("Session info processing failed for domain \(domain):", Log.errorSummary(error))
+            let gate = handshakeLogAllowed("hello:\(domain.rawValue)")
+            if gate.allowed {
+                Log.error("Session info processing failed #\(gate.count) domain=\(domain) challenge=\(Log.dataSummary(challenge)) tagLen=\(sessionInfoTag.tag.count)B sessionInfo=\(encodedInfo.count)B fault=\(faultRaw) error=\(Log.errorSummary(error))")
+            }
             return
         }
     }
@@ -306,6 +392,127 @@ final class TeslaDispatcher {
             )
             sessions[domain] = session
             return session
+        }
+    }
+
+    // MARK: - Handshake diagnostics & fault handling
+
+    /// Flood control: log the first `limit` occurrences of a reply kind in full,
+    /// then only every 5th so a 15 s handshake cannot spam the 300-line app log.
+    private func handshakeLogAllowed(_ kind: String, limit: Int = 3) -> (allowed: Bool, count: Int) {
+        lock.withLock {
+            let count = (handshakeLogCounts[kind] ?? 0) + 1
+            handshakeLogCounts[kind] = count
+            return (count <= limit || count % 5 == 0, count)
+        }
+    }
+
+    private func logHandshakeReply(
+        _ message: UniversalMessage_RoutableMessage,
+        domain: TeslaDomain,
+        attempt: Int,
+        derivedError: TeslaError?
+    ) {
+        let gate = handshakeLogAllowed("reply:\(domain.rawValue)")
+        guard gate.allowed else { return }
+        let errorText = derivedError.map { Log.errorSummary($0) } ?? "none"
+        Log.error("Session handshake reply #\(gate.count) domain=\(domain) attempt=\(attempt) payload=\(payloadSummary(message)) sigType=\(sigTypeSummary(message)) opStatus=\(message.signedMessageStatus.operationStatus.rawValue) fault=\(message.signedMessageStatus.signedMessageFault.rawValue) requestUuid=\(message.requestUuid.count)B toDest=\(destinationSummary(message.toDestination)) fromDest=\(destinationSummary(message.fromDestination)) hasSessionInfoTag=\(hasSessionInfoTag(message)) derivedError=\(errorText)")
+    }
+
+    /// Mirrors the official Go `protocol.GetError(reply)` used by `tryStartSession`:
+    /// a vehicle fault or a non-OK SessionInfo status ends the handshake instead of
+    /// being ignored until the 15 s timeout. Retryable faults are classified by
+    /// `shouldRetry` (same list as Go's retriableErrors).
+    private func vehicleFaultError(from message: UniversalMessage_RoutableMessage) -> TeslaError? {
+        let fault = message.signedMessageStatus.signedMessageFault
+        if fault != .rrorNone {
+            if fault == .rrorUnknownKeyID {
+                return .keyNotPaired
+            }
+            return .protocolFault(fault.rawValue)
+        }
+        if case .sessionInfo(let encoded)? = message.payload {
+            guard let info = try? Signatures_SessionInfo(serializedBytes: encoded) else {
+                return .malformedResponse("session info protobuf decode failed")
+            }
+            switch info.status {
+            case .ok:
+                break
+            case .keyNotOnWhitelist:
+                return .keyNotPaired
+            default:
+                return .malformedResponse("session info status \(info.status.rawValue)")
+            }
+        }
+        switch message.signedMessageStatus.operationStatus {
+        case .operationstatusOk:
+            return nil
+        case .operationstatusWait:
+            return .vehicleBusy
+        case .rror:
+            return nil
+        default:
+            return .malformedResponse("operation status \(message.signedMessageStatus.operationStatus.rawValue)")
+        }
+    }
+
+    private func waitForSessionReady(_ session: DomainSessionState, maxWait: TimeInterval) async -> Bool {
+        if session.isReady { return true }
+        guard maxWait > 0 else { return false }
+        let end = Date().addingTimeInterval(maxWait)
+        while true {
+            if session.isReady { return true }
+            let remaining = end.timeIntervalSinceNow
+            if remaining <= 0 { return session.isReady }
+            if Task.isCancelled { return false }
+            let step = min(0.05, remaining)
+            try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+        }
+    }
+
+    private func hasSessionInfoTag(_ message: UniversalMessage_RoutableMessage) -> Bool {
+        if case .sessionInfoTag? = message.signatureData.sigType { return true }
+        return false
+    }
+
+    private func payloadSummary(_ message: UniversalMessage_RoutableMessage) -> String {
+        switch message.payload {
+        case .protobufMessageAsBytes(let data)?:
+            return "protobufMessageAsBytes(\(data.count)B)"
+        case .sessionInfoRequest(let request)?:
+            return "sessionInfoRequest(publicKey=\(request.publicKey.count)B, challenge=\(request.challenge.count)B)"
+        case .sessionInfo(let data)?:
+            return "sessionInfo(\(data.count)B)"
+        case nil:
+            return "none"
+        }
+    }
+
+    private func sigTypeSummary(_ message: UniversalMessage_RoutableMessage) -> String {
+        guard let sub = message.subSigData else { return "none" }
+        guard case .signatureData(let signature) = sub else { return "none" }
+        switch signature.sigType {
+        case .aesGcmPersonalizedData(let data)?:
+            return "aesGcmPersonalized(epoch=\(data.epoch.count)B, nonce=\(data.nonce.count)B, counter=\(data.counter), tag=\(data.tag.count)B)"
+        case .sessionInfoTag(let tag)?:
+            return "sessionInfoTag(tag=\(tag.tag.count)B)"
+        case .hmacPersonalizedData(let data)?:
+            return "hmacPersonalized(epoch=\(data.epoch.count)B, counter=\(data.counter), tag=\(data.tag.count)B)"
+        case .aesGcmResponseData(let data)?:
+            return "aesGcmResponse(nonce=\(data.nonce.count)B, counter=\(data.counter), tag=\(data.tag.count)B)"
+        case nil:
+            return "none"
+        }
+    }
+
+    private func destinationSummary(_ destination: UniversalMessage_Destination) -> String {
+        switch destination.subDestination {
+        case .domain(let domain)?:
+            return "domain(\(domain.rawValue))"
+        case .routingAddress(let address)?:
+            return "address(\(address.count)B)"
+        case nil:
+            return "none"
         }
     }
 }

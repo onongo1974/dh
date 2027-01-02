@@ -51,7 +51,26 @@ final class TeslaSession {
         tag: Data,
         nonceMode: AESGCMNonceMode
     ) throws {
-        let info = try Signatures_SessionInfo(serializedBytes: encodedInfo)
+        let info: Signatures_SessionInfo
+        do {
+            info = try Signatures_SessionInfo(serializedBytes: encodedInfo)
+        } catch {
+            Log.error("Session info protobuf decode failed (sessionInfo=\(encodedInfo.count)B, challenge=\(Log.dataSummary(challenge)), tag=\(tag.count)B):", Log.errorSummary(error))
+            throw TeslaError.crypto("session info protobuf decode failed")
+        }
+        if info.status != .ok {
+            Log.error("Session info status rejected (status=\(info.status.rawValue), epoch=\(Log.dataSummary(info.epoch)), clockTime=\(info.clockTime), counter=\(info.counter), vehiclePublicKey=\(info.publicKey.count)B, tag=\(tag.count)B)")
+            if info.status == .keyNotOnWhitelist {
+                throw TeslaError.keyNotPaired
+            }
+            throw TeslaError.malformedResponse("session info status \(info.status.rawValue)")
+        }
+        do {
+            _ = try privateKey.sharedAESKey(with: info.publicKey)
+        } catch {
+            Log.error("Session key agreement failed (vehiclePublicKey=\(info.publicKey.count)B, epoch=\(Log.dataSummary(info.epoch)), clockTime=\(info.clockTime), counter=\(info.counter), status=\(info.status.rawValue)):", Log.errorSummary(error))
+            throw error
+        }
         try self.init(
             privateKey: privateKey,
             verifierName: verifierName,
@@ -64,7 +83,7 @@ final class TeslaSession {
             encodedInfo: encodedInfo
         )
         guard expected.constantTimeEquals(tag) else {
-            Log.fault("Session info HMAC verification failed")
+            Log.error("Session info HMAC mismatch (challenge=\(Log.dataSummary(challenge)), expected=\(Log.dataSummary(expected)), received=\(Log.dataSummary(tag)), sessionInfo=\(encodedInfo.count)B, epoch=\(Log.dataSummary(info.epoch)), clockTime=\(info.clockTime), counter=\(info.counter), status=\(info.status.rawValue), vehiclePublicKey=\(info.publicKey.count)B, verifierName=\(verifierName.count)B)")
             throw TeslaError.crypto("session info HMAC is invalid")
         }
         Log.info("Session created, epoch=\(Log.dataSummary(info.epoch)), counter=\(info.counter)")
@@ -81,6 +100,7 @@ final class TeslaSession {
     
     func updateSessionInfo(_ info: Signatures_SessionInfo) throws {
         guard info.publicKey == verifierPublicKey else {
+            Log.error("Session info public key changed unexpectedly (received=\(info.publicKey.count)B, expected=\(verifierPublicKey.count)B, epoch=\(Log.dataSummary(info.epoch)), clockTime=\(info.clockTime), counter=\(info.counter))")
             throw TeslaError.crypto("vehicle public key changed unexpectedly")
         }
         if info.epoch != epoch || setTime <= info.clockTime {
@@ -98,10 +118,23 @@ final class TeslaSession {
             encodedInfo: encodedInfo
         )
         guard expected.constantTimeEquals(tag) else {
-            Log.fault("Session info update HMAC verification failed")
+            Log.error("Session info update HMAC mismatch (challenge=\(Log.dataSummary(challenge)), expected=\(Log.dataSummary(expected)), received=\(Log.dataSummary(tag)), sessionInfo=\(encodedInfo.count)B)")
             throw TeslaError.crypto("session info HMAC is invalid")
         }
-        let info = try Signatures_SessionInfo(serializedBytes: encodedInfo)
+        let info: Signatures_SessionInfo
+        do {
+            info = try Signatures_SessionInfo(serializedBytes: encodedInfo)
+        } catch {
+            Log.error("Session info update protobuf decode failed (sessionInfo=\(encodedInfo.count)B, tag=\(tag.count)B):", Log.errorSummary(error))
+            throw TeslaError.crypto("session info protobuf decode failed")
+        }
+        if info.status != .ok {
+            Log.error("Session info update status rejected (status=\(info.status.rawValue), epoch=\(Log.dataSummary(info.epoch)), clockTime=\(info.clockTime), counter=\(info.counter))")
+            if info.status == .keyNotOnWhitelist {
+                throw TeslaError.keyNotPaired
+            }
+            throw TeslaError.malformedResponse("session info status \(info.status.rawValue)")
+        }
         Log.debug("Updating session info, epoch=\(Log.dataSummary(info.epoch)), counter=\(info.counter)")
         try updateSessionInfo(info)
     }

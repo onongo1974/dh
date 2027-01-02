@@ -18,7 +18,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 
 packages:
-  # 로컬 벤더링 사본 (upstream misakatao/TeslaBLEKeyKit 0.1.0 + build-13 BLE 수신 수정)
+  # 로컬 벤더링 사본 (upstream misakatao/TeslaBLEKeyKit 0.1.0 + build-13 BLE 수신 수정 + build-23 VCSEC 세션 진단/수정)
   # 수정 내역: Vendor/TeslaBLEKeyKit/PATCHES.md
   TeslaBLEKeyKit:
     path: Vendor/TeslaBLEKeyKit
@@ -49,8 +49,8 @@ targets:
         PRODUCT_NAME: TeslaCluster
         INFOPLIST_FILE: TeslaCluster/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "4.0.9"
-        CURRENT_PROJECT_VERSION: "15"
+        MARKETING_VERSION: "4.0.10"
+        CURRENT_PROJECT_VERSION: "16"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_STRICT_CONCURRENCY: minimal

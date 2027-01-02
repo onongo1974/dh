@@ -6,6 +6,10 @@ import TeslaBLEKeyKitCore
 final class ResponseReceiver {
     let key: ReceiverKey
     let requestID: Data
+    /// Outbound `RoutableMessage.uuid` of the request that created this receiver.
+    /// The vehicle keys its session-info HMAC on this value; normally it is echoed
+    /// back in `request_uuid`, but if a reply omits it we can still verify with it.
+    let requestUUID: Data
     let sentAt: Date
     var antiReplay = SlidingWindow()
 
@@ -14,9 +18,10 @@ final class ResponseReceiver {
     private let stream: AsyncStream<UniversalMessage_RoutableMessage>
     private weak var dispatcher: TeslaDispatcher?
 
-    init(key: ReceiverKey, requestID: Data, dispatcher: TeslaDispatcher) {
+    init(key: ReceiverKey, requestID: Data, requestUUID: Data = Data(), dispatcher: TeslaDispatcher) {
         self.key = key
         self.requestID = requestID
+        self.requestUUID = requestUUID
         self.sentAt = Date()
         self.dispatcher = dispatcher
         var localContinuation: AsyncStream<UniversalMessage_RoutableMessage>.Continuation?

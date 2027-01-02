@@ -671,13 +671,41 @@ final class VehicleController: ObservableObject {
 
     private func ingestLibraryLog(level: Int, raw: String) {
         // Library format: "2027-01-02 14:00:00.123+0900 File.swift[12] fn(): message"
-        let short = raw.components(separatedBy: "): ").last ?? raw
+        // Keep everything after the first "): " so the function name prefix is dropped
+        // but the whole diagnostic message (payload/fault/... before any trailing NSError
+        // description) survives. build-22 kept only the LAST "): " piece, which reduced
+        // "Process response failed for domain ...: TeslaError (domain=...)" to just
+        // "TeslaError (...)".
+        let short: String
+        if let range = raw.range(of: "): ") {
+            short = String(raw[range.upperBound...])
+        } else {
+            short = raw
+        }
         if level >= LogLevel.error.rawValue {
             appendLog("BLE: \(short)")
-        } else if short.localizedCaseInsensitiveContains("session")
-                    || short.localizedCaseInsensitiveContains("fallback") {
+            return
+        }
+        // Info-level lines: only the BLE session-handshake diagnostics are worth the log space.
+        let lower = short.lowercased()
+        let keywords = ["payload", "fault", "handshake", "session", "fallback", "hello", "dropped", "sigtype", "opstatus"]
+        if keywords.contains(where: { lower.contains($0) }) || Self.containsStandaloneWord(lower, "tag") {
             appendLog("BLE: \(short)")
         }
+    }
+
+    /// "tag" 가 "stage"·"vintage" 같은 단어 안에 들어간 경우를 걸러내기 위한 간단한 단어 경계 검사.
+    private static func containsStandaloneWord(_ text: String, _ word: String) -> Bool {
+        var searchRange = text.startIndex..<text.endIndex
+        while let range = text.range(of: word, options: .caseInsensitive, range: searchRange) {
+            let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : " "
+            let after = range.upperBound < text.endIndex ? text[range.upperBound] : " "
+            let attachedBefore = before.isLetter || before.isNumber
+            let attachedAfter = after.isLetter || after.isNumber
+            if !attachedBefore && !attachedAfter { return true }
+            searchRange = range.upperBound..<text.endIndex
+        }
+        return false
     }
 
     private func elapsedMs(_ since: Date) -> Int {
@@ -702,7 +730,7 @@ final class VehicleController: ObservableObject {
             case .notConnected:
                 return "차량과 연결이 끊어졌습니다."
             case .keyNotPaired:
-                return "차량이 키를 승인하지 않았습니다. 설정에서 키 등록(addKey)을 진행하세요."
+                return "차량이 이 키를 승인하지 않았습니다. 차량 화면에서 키 등록 상태를 확인하고, 필요하면 설정에서 키 등록(addKey)을 다시 진행하세요."
             case .vehicleBusy:
                 return "차량이 바쁩니다. 잠시 후 다시 시도합니다."
             case .timeout:
@@ -741,12 +769,18 @@ final class VehicleController: ObservableObject {
         case 9: return "INVALID_COMMAND"
         case 10: return "DECODING"
         case 11: return "INTERNAL"
+        case 12: return "WRONG_PERSONALIZATION"
         case 13: return "BAD_PARAMETER"
+        case 14: return "KEYCHAIN_IS_FULL"
         case 15: return "INCORRECT_EPOCH"
+        case 16: return "IV_INCORRECT_LENGTH"
         case 17: return "TIME_EXPIRED"
         case 20: return "TIME_TO_LIVE_TOO_LONG"
+        case 21: return "REMOTE_ACCESS_DISABLED"
         case 24: return "REQUEST_MTU_EXCEEDED"
         case 25: return "RESPONSE_MTU_EXCEEDED · 응답 크기 초과"
+        case 26: return "REPEATED_COUNTER"
+        case 27: return "INVALID_KEY_HANDLE"
         case 28: return "REQUIRES_RESPONSE_ENCRYPTION"
         default: return ""
         }
