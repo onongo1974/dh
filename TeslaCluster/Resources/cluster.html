@@ -43,6 +43,14 @@
       color-scheme: only dark;
       background: #000000;
     }
+    /* 앱 모드(WKWebView)에서는 html 캔버스 배경을 투명으로 비워
+       뒤에 깔린 네이티브 카카오내비 지도(KNNaviView)가 비쳐 보이게 합니다. */
+    html.app-mode {
+      background: transparent !important;
+    }
+    html.app-mode body.app-mode {
+      background: transparent !important;
+    }
     /* 가로 주행 화면(앱 모드·세로 아님)은 다크 배경 고정 */
     body.app-mode:not(.mode-portrait) {
       background: transparent;
@@ -3199,7 +3207,9 @@
         if (hudChanged) applyScreenClasses();
       },
       setAppMode(enabled = true) {
-        document.body.classList.toggle('app-mode', !!enabled);
+        const on = !!enabled;
+        document.documentElement.classList.toggle('app-mode', on);
+        document.body.classList.toggle('app-mode', on);
         fitStage();
       },
       setNativeMap(visible) {
