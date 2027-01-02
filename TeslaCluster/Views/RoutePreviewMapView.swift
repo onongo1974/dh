@@ -242,7 +242,7 @@ struct RoutePreviewMapView: UIViewRepresentable {
                 let point = MKMapPoint(coordinate)
                 rect = rect.union(MKMapRect(x: point.x, y: point.y, width: 0, height: 0))
             }
-            guard !MKMapRectIsNull(rect), !MKMapRectIsEmpty(rect) else { return }
+            guard !rect.isNull, !rect.isEmpty else { return }
 
             let bounds = mapView.bounds
             guard bounds.width > 20, bounds.height > 40 else {
