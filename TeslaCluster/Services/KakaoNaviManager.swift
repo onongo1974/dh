@@ -358,6 +358,18 @@ final class KakaoNaviManager: NSObject, ObservableObject {
                                   span: MKCoordinateSpan(latitudeDelta: 0.5, longitudeDelta: 0.5))
     }
 
+    /// 검색 결과 목록의 우측 거리 표시(예: "1.2km", "850m"). 현재 위치를 모르면 nil.
+    func distanceText(to place: KakaoNaviPlace) -> String? {
+        guard let here = locationManager.location,
+              CLLocationCoordinate2DIsValid(here.coordinate),
+              place.latitude != 0 || place.longitude != 0 else { return nil }
+        let target = CLLocation(latitude: place.latitude, longitude: place.longitude)
+        let meters = here.distance(from: target)
+        guard meters.isFinite, meters >= 0 else { return nil }
+        if meters < 1000 { return "\(Int(meters.rounded()))m" }
+        return String(format: "%.1fkm", meters / 1000.0)
+    }
+
     /// MKPlacemark를 한국식 주소 문자열(시/도 구 주소 도로명 번지)로 정리합니다.
     /// "서울특별시 서울특별시 구로동", "구로동 구로동"처럼 앞에 이미 나온 토큰은 제거합니다.
     private static func koreanAddress(from placemark: MKPlacemark) -> String {

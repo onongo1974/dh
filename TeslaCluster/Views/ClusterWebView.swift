@@ -461,6 +461,9 @@ final class ClusterWebBridge: NSObject, ObservableObject {
                 dict["lat"] = place.latitude
                 dict["lng"] = place.longitude
             }
+            if let dist = navi?.distanceText(to: place) {
+                dict["dist"] = dist
+            }
             return dict
         }
         guard let json = Self.jsonString(list) else { return }

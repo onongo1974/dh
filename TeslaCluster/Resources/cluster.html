@@ -1265,9 +1265,9 @@
       gap: 8px;
       background: rgba(255, 255, 255, 0.08);
       border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 14px;
-      padding: 0 12px;
-      height: 44px;
+      border-radius: 999px;
+      padding: 0 10px 0 18px;
+      height: 48px;
     }
     .search-input-wrap:focus-within {
       border-color: #3b82f6;
@@ -1519,17 +1519,24 @@
         inset 0 0 0 4px rgba(0, 0, 0, 0.72);
     }
     .portrait-screen {
+      --p-bg: #0b0f17;
+      --p-card: #141b27;
+      --p-line: rgba(255, 255, 255, 0.08);
+      --p-text: #f8fafc;
+      --p-sub: #94a3b8;
+      --p-blue: #3b82f6;
+      --p-cyan: #38bdf8;
       position: relative;
       width: 100%;
       height: 100%;
       border-radius: 42px;
-      background: linear-gradient(180deg, #0b0f17 0%, #090d14 100%);
+      background: var(--p-bg);
       overflow: hidden;
       display: flex;
       flex-direction: column;
-      padding: 16px 16px 12px;
+      padding: 18px 16px 12px;
       gap: 12px;
-      color: #f8fafc;
+      color: var(--p-text);
     }
     .portrait-island {
       width: 108px;
@@ -1546,108 +1553,224 @@
       gap: 8px;
     }
     .portrait-title {
-      font-size: 20px;
+      font-size: 22px;
       font-weight: 800;
-      letter-spacing: -0.02em;
-      color: #f8fafc;
+      letter-spacing: -0.03em;
+      color: var(--p-text);
     }
     .portrait-status {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 5px 10px;
+      padding: 6px 11px;
       border-radius: 999px;
-      background: rgba(20, 24, 31, 0.88);
-      border: 1px solid rgba(34, 197, 94, 0.35);
+      background: var(--p-card);
+      border: 1px solid var(--p-line);
       font-size: 12px;
       font-weight: 600;
-      color: #bbf7d0;
+      color: #cbd5e1;
       font-variant-numeric: tabular-nums;
     }
     .portrait-search-wrap {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 11px 14px;
-      border-radius: 16px;
-      background: rgba(25, 31, 43, 0.94);
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      gap: 10px;
+      height: 48px;
+      padding: 0 10px 0 18px;
+      border-radius: 999px;
+      background: var(--p-card);
+      border: 1px solid var(--p-line);
+      flex-shrink: 0;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+    }
+    .portrait-search-wrap:focus-within {
+      border-color: rgba(59, 130, 246, 0.85);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+      background: #161f2e;
     }
     .portrait-search-input {
       flex: 1;
       border: none;
       outline: none;
       background: transparent;
-      color: #f8fafc;
-      font-size: 15px;
+      color: var(--p-text);
+      font-family: inherit;
+      font-size: 16px;
       font-weight: 500;
       min-width: 0;
     }
-    .portrait-search-input::placeholder { color: #64748b; }
+    .portrait-search-input::placeholder { color: #7c8da6; }
+    .portrait-search-wrap .search-clear {
+      width: 24px;
+      height: 24px;
+      font-size: 13px;
+      background: rgba(255, 255, 255, 0.1);
+      color: #cbd5e1;
+      flex-shrink: 0;
+    }
     .portrait-chips {
       display: flex;
-      gap: 7px;
+      flex-wrap: nowrap;
+      gap: 8px;
       overflow-x: auto;
-      padding-bottom: 2px;
+      overflow-y: hidden;
       flex-shrink: 0;
+      margin: 0 -16px;
+      padding: 2px 16px;
       scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
     }
     .portrait-chips::-webkit-scrollbar { display: none; }
+    .portrait-screen .portrait-chips .cat-chip {
+      white-space: nowrap;
+      flex-shrink: 0;
+      height: 36px;
+      padding: 0 15px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+      border: 1px solid var(--p-line);
+      background: var(--p-card);
+      color: #cbd5e1;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+    }
+    .portrait-screen .portrait-chips .cat-chip:hover { background: #1a2434; }
+    .portrait-screen .portrait-chips .cat-chip:active { transform: scale(0.96); }
+    .portrait-screen .portrait-chips .cat-chip.active {
+      background: var(--p-blue);
+      border-color: #60a5fa;
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.38);
+    }
     .portrait-scroll {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
-      gap: 14px;
-      padding-right: 2px;
+      gap: 18px;
+      padding: 2px 0 6px;
+      -webkit-overflow-scrolling: touch;
     }
     .portrait-sec {
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 8px;
     }
-    .portrait-bottom {
+    .portrait-screen .search-sec-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #8fa3bf;
+      padding: 0 4px;
+      letter-spacing: 0.01em;
+    }
+    .portrait-screen .search-sec-title .mini-icon-btn {
+      font-size: 12px;
+      font-weight: 600;
+      color: #8fa3bf;
+      padding: 4px 6px;
+    }
+    .p-list-card {
+      background: var(--p-card);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .p-list-card .empty-msg { padding: 16px 12px; color: #7c8da6; }
+    .portrait-screen .fav-item,
+    .portrait-screen .dest-item {
       display: flex;
-      flex-direction: column;
-      gap: 9px;
-      padding-top: 8px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      align-items: center;
+      justify-content: flex-start;
+      gap: 12px;
+      min-height: 56px;
+      padding: 10px 14px;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid var(--p-line);
+      border-radius: 0;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .portrait-screen .fav-item:last-child,
+    .portrait-screen .dest-item:last-child { border-bottom: none; }
+    .portrait-screen .fav-item:hover,
+    .portrait-screen .dest-item:hover,
+    .portrait-screen .fav-item:active,
+    .portrait-screen .dest-item:active {
+      background: rgba(255, 255, 255, 0.045);
+      border-color: var(--p-line);
+    }
+    .p-row-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: rgba(59, 130, 246, 0.16);
+      color: #7dd3fc;
+      font-size: 15px;
+      line-height: 1;
+    }
+    .p-row-icon.fav { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+    .portrait-screen .dest-main { flex: 1; min-width: 0; }
+    .portrait-screen .dest-name {
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--p-text);
+      line-height: 1.28;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .portrait-screen .dest-sub {
+      font-size: 12.5px;
+      font-weight: 400;
+      color: var(--p-sub);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .portrait-screen .dest-dist {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--p-cyan);
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .portrait-screen .dest-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
       flex-shrink: 0;
     }
-    .portrait-car-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 7px;
-    }
-    .portrait-car-btn {
-      padding: 9px 4px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(25, 31, 43, 0.86);
-      color: #e2e8f0;
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-      text-align: center;
-    }
-    .portrait-drive-btn {
-      width: 100%;
-      padding: 13px 16px;
-      border-radius: 15px;
-      border: none;
-      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
-      color: #ffffff;
+    .portrait-screen .dest-actions .mini-icon-btn {
+      color: #64748b;
       font-size: 15px;
-      font-weight: 700;
-      cursor: pointer;
-      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.38);
+      padding: 6px;
+    }
+    .portrait-screen .dest-actions .mini-icon-btn.starred { color: #fbbf24; }
+    .p-row-chevron {
+      color: #52637a;
+      font-size: 20px;
+      font-weight: 500;
+      line-height: 1;
+      flex-shrink: 0;
+      margin-left: 2px;
     }
     .portrait-home-bar {
       width: 126px;
       height: 5px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.42);
+      background: rgba(255, 255, 255, 0.22);
       margin: 2px auto 0;
       flex-shrink: 0;
     }
@@ -1662,8 +1785,8 @@
       min-height: 0;
       border-radius: 24px;
       overflow: hidden;
-      background: #f4f3ee;
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: #0b0f17;
+      border: none;
       display: flex;
       flex-direction: column;
     }
@@ -1676,10 +1799,13 @@
       display: flex;
       align-items: center;
       gap: 6px;
-      background: rgba(255, 255, 255, 0.96);
+      background: rgba(20, 27, 39, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
       border-radius: 999px;
       padding: 5px 8px;
-      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
     }
     .p-back-btn, .p-plus-btn {
       width: 30px;
@@ -1687,7 +1813,7 @@
       border-radius: 999px;
       border: none;
       background: transparent;
-      color: #111827;
+      color: #f8fafc;
       font-size: 18px;
       font-weight: 600;
       cursor: pointer;
@@ -1697,8 +1823,8 @@
       flex-shrink: 0;
     }
     .p-plus-btn {
-      border: 1.2px solid #cbd5e1;
-      color: #64748b;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #cbd5e1;
       font-size: 16px;
       width: 26px;
       height: 26px;
@@ -1708,7 +1834,7 @@
       min-width: 0;
       font-size: 13px;
       font-weight: 600;
-      color: #111827;
+      color: #f8fafc;
       text-align: center;
       white-space: nowrap;
       overflow: hidden;
@@ -1721,7 +1847,7 @@
       inset: 0;
       width: 100%;
       height: 100%;
-      background: #f5f3ec;
+      background: #0e1522;
       z-index: 1;
     }
     .p-route-screen.sheet-down .p-route-map {
@@ -1734,7 +1860,7 @@
     }
     .p-route-line {
       fill: none;
-      stroke: rgba(180, 140, 80, 0.48);
+      stroke: rgba(148, 163, 184, 0.36);
       stroke-width: 4.5;
       stroke-linecap: round;
       stroke-linejoin: round;
@@ -1742,32 +1868,32 @@
       transition: stroke 0.18s, stroke-width 0.18s;
     }
     .p-route-line.selected {
-      stroke: #6d28d9;
+      stroke: #3b82f6;
       stroke-width: 7;
-      filter: drop-shadow(0 0 5px rgba(109, 40, 217, 0.45));
+      filter: drop-shadow(0 0 6px rgba(59, 130, 246, 0.6));
     }
     .p-map-callout {
       position: absolute;
       right: 16px;
       top: 170px;
-      background: #ffffff;
+      background: #141b27;
       border-radius: 12px;
       padding: 6px 10px;
-      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
-      color: #111827;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+      color: #f8fafc;
       pointer-events: none;
     }
-    .p-map-callout .co-tag { font-size: 10px; font-weight: 700; color: #64748b; }
+    .p-map-callout .co-tag { font-size: 10px; font-weight: 700; color: #94a3b8; }
     .p-map-callout .co-time { font-size: 13.5px; font-weight: 800; line-height: 1.15; }
     .p-map-callout.picked {
       left: 16px;
       right: auto;
       top: 184px;
-      background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
+      background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
       color: #ffffff;
-      box-shadow: 0 6px 16px rgba(109, 40, 217, 0.36);
+      box-shadow: 0 6px 16px rgba(37, 99, 235, 0.42);
     }
-    .p-map-callout.picked .co-tag { color: #ede9fe; }
+    .p-map-callout.picked .co-tag { color: #dbeafe; }
     .p-sheet-grab-btn {
       display: flex;
       justify-content: center;
@@ -1788,13 +1914,14 @@
       bottom: 0;
       height: 68%;
       z-index: 6;
-      background: #ffffff;
-      border-radius: 22px 22px 0 0;
-      padding: 8px 12px 10px;
+      background: #0b0f17;
+      border-radius: 24px 24px 0 0;
+      padding: 8px 16px 12px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.12);
+      gap: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.5);
       transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .p-route-screen.sheet-down .p-route-sheet {
@@ -1804,13 +1931,13 @@
       width: 36px;
       height: 4px;
       border-radius: 999px;
-      background: #cbd5e1;
+      background: #475569;
       margin: 0 auto 2px;
       flex-shrink: 0;
     }
     .p-sheet-tabs {
       display: inline-flex;
-      background: #eef1f5;
+      background: #141b27;
       border-radius: 999px;
       padding: 2px;
       align-self: flex-start;
@@ -1819,14 +1946,14 @@
     .p-stab {
       padding: 4px 11px;
       border-radius: 999px;
-      font-size: 11px;
+      font-size: 11.5px;
       font-weight: 700;
-      color: #94a3b8;
+      color: #8fa3bf;
     }
     .p-stab.active {
-      background: #ffffff;
-      color: #111827;
-      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+      background: #243044;
+      color: #ffffff;
+      box-shadow: none;
     }
     .p-route-cards {
       flex: 1;
@@ -1841,9 +1968,9 @@
       width: 100%;
       padding: 10px 11px;
       border-radius: 14px;
-      border: 1.5px solid #e2e8f0;
-      background: #f8fafc;
-      color: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      background: #141b27;
+      color: #f8fafc;
       cursor: pointer;
       display: flex;
       align-items: center;
@@ -1853,9 +1980,9 @@
       transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
     }
     .p-rcard.selected {
-      border-color: #7c3aed;
-      background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%);
-      box-shadow: 0 4px 12px rgba(124, 58, 237, 0.16);
+      border-color: #3b82f6;
+      background: rgba(37, 99, 235, 0.16);
+      box-shadow: 0 4px 16px rgba(37, 99, 235, 0.24);
     }
     .p-rcard-info {
       display: flex;
@@ -1869,7 +1996,7 @@
       align-items: center;
       gap: 5px;
       font-size: 11.5px;
-      color: #475569;
+      color: #94a3b8;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1881,13 +2008,13 @@
       width: 16px;
       height: 16px;
       border-radius: 999px;
-      background: linear-gradient(135deg, #6366f1, #7c3aed);
+      background: linear-gradient(135deg, #60a5fa, #2563eb);
       color: #fff;
       font-size: 8.5px;
       font-weight: 800;
       flex-shrink: 0;
     }
-    .p-rcard-tag { font-weight: 700; color: #0f172a; }
+    .p-rcard-tag { font-weight: 700; color: #f8fafc; }
     .p-rcard-bot {
       display: flex;
       align-items: baseline;
@@ -1896,22 +2023,22 @@
     .p-rcard-time {
       font-size: 18px;
       font-weight: 800;
-      color: #0f172a;
+      color: #ffffff;
       font-variant-numeric: tabular-nums;
       line-height: 1.15;
     }
     .p-rcard-sub {
       font-size: 11px;
       font-weight: 600;
-      color: #6d28d9;
+      color: #60a5fa;
     }
     .p-go-btn {
       width: 40px;
       height: 40px;
       border-radius: 12px;
       border: none;
-      background: #cbd5e1;
-      color: #ffffff;
+      background: #334155;
+      color: #cbd5e1;
       font-size: 20px;
       font-weight: 700;
       display: flex;
@@ -1922,8 +2049,9 @@
       transition: background 0.15s, transform 0.1s;
     }
     .p-rcard.selected .p-go-btn {
-      background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
-      box-shadow: 0 4px 10px rgba(109, 40, 217, 0.32);
+      background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4);
     }
     .p-go-btn:active { transform: scale(0.95); }
 
@@ -1933,10 +2061,10 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 8px 11px;
-      border-radius: 13px;
-      background: linear-gradient(135deg, rgba(37, 99, 235, 0.24) 0%, rgba(29, 78, 216, 0.16) 100%);
-      border: 1px solid rgba(59, 130, 246, 0.45);
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: #141b27;
+      border: 1px solid rgba(59, 130, 246, 0.35);
       flex-shrink: 0;
     }
     .p-active-nav-banner.show { display: flex; }
@@ -1948,12 +2076,12 @@
       flex: 1;
     }
     .p-anb-tag {
-      font-size: 10.5px;
+      font-size: 11px;
       font-weight: 700;
       color: #60a5fa;
     }
     .p-anb-dest {
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 700;
       color: #f8fafc;
       white-space: nowrap;
@@ -1966,15 +2094,15 @@
       flex-shrink: 0;
     }
     .p-anb-btn {
-      padding: 5px 9px;
-      border-radius: 9px;
+      padding: 6px 11px;
+      border-radius: 999px;
       border: none;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
       cursor: pointer;
     }
     .p-anb-btn.resume { background: #2563eb; color: #ffffff; }
-    .p-anb-btn.stop { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .p-anb-btn.stop { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.32); }
 
     /* ---------- PC 테스트 컨트롤 패널 ---------- */
     .control-panel {
@@ -2368,18 +2496,17 @@
             <div class="search-modal" id="searchModal">
               <div class="search-top-row">
                 <div class="search-input-wrap">
-                  <span style="color:#60a5fa; font-size:15px;">🔍</span>
                   <input class="search-input" id="searchInput" type="text" placeholder="목적지, 도로명, 충전소 검색 (예: 수퍼차저, 스타벅스)" autocomplete="off" />
                   <button class="search-clear" id="searchClear" type="button" title="지우기">×</button>
                 </div>
                 <button class="search-close-btn" id="btnCloseSearch" type="button">닫기</button>
               </div>
               <div class="search-chip-row" id="searchChips">
-                <button class="cat-chip" data-cat="수퍼차저" type="button">⚡ 수퍼차저</button>
-                <button class="cat-chip" data-cat="EV충전" type="button">🔌 EV 충전소</button>
-                <button class="cat-chip" data-cat="주차장" type="button">🅿️ 주차장</button>
-                <button class="cat-chip" data-cat="카페" type="button">☕ 카페</button>
-                <button class="cat-chip" data-cat="마트" type="button">🛒 마트</button>
+                <button class="cat-chip" data-cat="수퍼차저" type="button">수퍼차저</button>
+                <button class="cat-chip" data-cat="EV충전" type="button">EV 충전소</button>
+                <button class="cat-chip" data-cat="주차장" type="button">주차장</button>
+                <button class="cat-chip" data-cat="카페" type="button">카페</button>
+                <button class="cat-chip" data-cat="마트" type="button">마트</button>
               </div>
               <div class="search-body">
                 <div class="search-col">
@@ -2411,7 +2538,7 @@
         <!-- 세로 1단계: 목적지 검색 화면 -->
         <div class="p-view active" id="pSearchView">
           <div class="portrait-header">
-            <div class="portrait-title">MyNv</div>
+            <div class="portrait-title">목적지 검색</div>
             <div class="portrait-status">● BLE · <span id="pBatText">75% · 342km</span></div>
           </div>
           <!-- 기존 길안내가 유지 중일 때 표시되는 미니 배너 -->
@@ -2426,38 +2553,28 @@
             </div>
           </div>
           <div class="portrait-search-wrap">
-            <span style="color:#60a5fa; font-size:16px;">🔍</span>
             <input class="portrait-search-input" id="pSearchInput" type="text" placeholder="목적지, 도로명, 충전소 검색" autocomplete="off" />
             <button class="search-clear" id="pSearchClear" type="button" title="지우기">×</button>
           </div>
           <div class="portrait-chips" id="pSearchChips">
-            <button class="cat-chip" data-cat="수퍼차저" type="button">⚡ 수퍼차저</button>
-            <button class="cat-chip" data-cat="EV충전" type="button">🔌 EV 충전소</button>
-            <button class="cat-chip" data-cat="주차장" type="button">🅿️ 주차장</button>
-            <button class="cat-chip" data-cat="카페" type="button">☕ 카페</button>
-            <button class="cat-chip" data-cat="마트" type="button">🛒 마트</button>
+            <button class="cat-chip" data-cat="수퍼차저" type="button">수퍼차저</button>
+            <button class="cat-chip" data-cat="EV충전" type="button">EV 충전소</button>
+            <button class="cat-chip" data-cat="주차장" type="button">주차장</button>
+            <button class="cat-chip" data-cat="카페" type="button">카페</button>
+            <button class="cat-chip" data-cat="마트" type="button">마트</button>
           </div>
           <div class="portrait-scroll">
             <div class="portrait-sec">
               <div class="search-sec-title"><span>★ 즐겨찾기</span></div>
-              <div id="pFavList" style="display:flex; flex-direction:column; gap:6px;"></div>
+              <div class="p-list-card" id="pFavList"></div>
             </div>
             <div class="portrait-sec">
               <div class="search-sec-title">
                 <span id="pRightListTitle">최근 목적지</span>
                 <button class="mini-icon-btn" id="pBtnClearRecent" type="button" style="font-size:11px;">전체삭제</button>
               </div>
-              <div id="pDestList" style="display:flex; flex-direction:column; gap:6px;"></div>
+              <div class="p-list-card" id="pDestList"></div>
             </div>
-          </div>
-          <div class="portrait-bottom">
-            <div class="portrait-car-grid">
-              <button class="portrait-car-btn" id="pCtlLock" type="button">🔒 잠금</button>
-              <button class="portrait-car-btn" id="pCtlTrunk" type="button">🧳 트렁크</button>
-              <button class="portrait-car-btn" id="pCtlFrunk" type="button">📦 프렁크</button>
-              <button class="portrait-car-btn" id="pCtlClimate" type="button">❄️ 공조</button>
-            </div>
-            <button class="portrait-drive-btn" id="btnToLandscape" type="button">🚗 주행 화면(가로)으로 전환</button>
           </div>
         </div>
 
@@ -2472,9 +2589,9 @@
 
             <div class="p-route-map">
               <svg class="p-route-svg" viewBox="0 0 360 660" preserveAspectRatio="xMidYMid slice">
-                <rect width="360" height="660" fill="#f5f3ec" />
-                <path d="M -10 190 C 75 140, 165 225, 255 165 C 310 130, 340 148, 380 128" fill="none" stroke="#bae6fd" stroke-width="28" stroke-linecap="round" />
-                <g stroke="#e7e3d8" stroke-width="2">
+                <rect width="360" height="660" fill="#0e1522" />
+                <path d="M -10 190 C 75 140, 165 225, 255 165 C 310 130, 340 148, 380 128" fill="none" stroke="#1d3557" stroke-width="28" stroke-linecap="round" />
+                <g stroke="#1c2636" stroke-width="2">
                   <line x1="0" y1="110" x2="360" y2="110" />
                   <line x1="0" y1="260" x2="360" y2="260" />
                   <line x1="0" y1="390" x2="360" y2="390" />
@@ -3089,8 +3206,7 @@
       updateActiveNavBanner();
       bridgeSend('stopNavigation');
     });
-    [['btnCtlLock', 'lock'], ['btnCtlTrunk', 'trunk'], ['btnCtlFrunk', 'frunk'], ['btnCtlClimate', 'climate'],
-     ['pCtlLock', 'lock'], ['pCtlTrunk', 'trunk'], ['pCtlFrunk', 'frunk'], ['pCtlClimate', 'climate']].forEach(([id, action]) => {
+    [['btnCtlLock', 'lock'], ['btnCtlTrunk', 'trunk'], ['btnCtlFrunk', 'frunk'], ['btnCtlClimate', 'climate']].forEach(([id, action]) => {
       const el = $(id);
       if (el) el.addEventListener('click', () => { if (APP_MODE) bridgeSend('vehicleControl', { action }); });
     });
@@ -3656,10 +3772,43 @@
       if (APP_MODE) { requestOrientation(!isPortraitMode); return; }
       setOrientationMode(!isPortraitMode);
     });
-    $('btnToLandscape').addEventListener('click', () => {
-      if (APP_MODE) { requestOrientation(false); return; }
-      setOrientationMode(false);
-    });
+
+    function portraitIconFor(item, favRow) {
+      if (favRow) return '★';
+      const cat = (item && item.cat) ? item.cat : '';
+      if (cat === '수퍼차저') return '⚡';
+      if (cat === 'EV충전') return '🔌';
+      if (cat === '주차장') return '🅿️';
+      if (cat === '카페') return '☕';
+      if (cat === '마트') return '🛒';
+      if (cat === '즐겨찾기') return '★';
+      return '📍';
+    }
+
+    // 세로 화면 인셋 그룹 리스트 한 줄: 왼쪽 아이콘 배지 · 장소명/주소 · 거리 · 즐겨찾기 · ›
+    function portraitRowHTML(d, opts) {
+      const o = opts || {};
+      const favRow = !!o.favRow;
+      const fav = isFav(d.id);
+      const sub = d.sub || '';
+      const dist = d.dist || '';
+      return `
+        <div class="${favRow ? 'fav-item' : 'dest-item'}" data-id="${d.id}">
+          <span class="p-row-icon${(favRow || fav) ? ' fav' : ''}">${portraitIconFor(d, favRow)}</span>
+          <div class="dest-main">
+            <div class="dest-name">${d.name}</div>
+            ${sub ? `<div class="dest-sub">${sub}</div>` : ''}
+          </div>
+          ${dist ? `<span class="dest-dist">${dist}</span>` : ''}
+          <div class="dest-actions">
+            ${favRow
+              ? `<button class="mini-icon-btn starred" data-unfav="${d.id}" type="button" title="즐겨찾기 해제">★</button>`
+              : `<button class="mini-icon-btn ${fav ? 'starred' : ''}" data-star="${d.id}" type="button" title="즐겨찾기">${fav ? '★' : '☆'}</button>`}
+            ${o.showDel ? `<button class="mini-icon-btn" data-del="${d.id}" type="button" title="삭제">×</button>` : ''}
+          </div>
+          <span class="p-row-chevron" aria-hidden="true">›</span>
+        </div>`;
+    }
 
     function renderPortraitLists() {
       const q = $('pSearchInput').value.trim().toLowerCase();
@@ -3669,21 +3818,16 @@
       if (favs.length === 0) {
         favEl.innerHTML = '<div class="empty-msg">별표(☆)를 눌러 즐겨찾기를 추가하세요</div>';
       } else {
-        favEl.innerHTML = favs.map((f) => `
-          <div class="fav-item" data-id="${f.id}">
-            <div class="dest-main">
-              <div class="dest-name">${f.name}</div>
-              <div class="dest-sub">${f.sub}</div>
-            </div>
-            <button class="mini-icon-btn starred" data-unfav="${f.id}" type="button" title="즐겨찾기 해제">★</button>
-          </div>
-        `).join('');
+        favEl.innerHTML = favs.map((f) => portraitRowHTML(f, { favRow: true })).join('');
         favEl.querySelectorAll('.fav-item').forEach((row) => {
           row.addEventListener('click', (e) => {
             if (e.target.dataset.unfav) {
               e.stopPropagation();
               const target = favs.find((x) => x.id === e.target.dataset.unfav);
-              if (target) { toggleFav(target); renderPortraitLists(); }
+              if (target) {
+                toggleFav(target);
+                renderPortraitLists();
+              }
               return;
             }
             const item = favs.find((x) => x.id === row.dataset.id);
@@ -3698,7 +3842,9 @@
         $('pBtnClearRecent').style.display = 'none';
         items = placeSource().filter((p) => {
           const matchCat = !activeCat || p.cat === activeCat;
-          const matchQ = !q || p.name.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q) || p.cat.toLowerCase().includes(q);
+          const sub = (p.sub || '').toLowerCase();
+          const cat = (p.cat || '').toLowerCase();
+          const matchQ = !q || p.name.toLowerCase().includes(q) || sub.includes(q) || cat.includes(q);
           return matchCat && matchQ;
         });
       } else {
@@ -3712,19 +3858,7 @@
         destEl.innerHTML = `<div class="empty-msg">${(APP_MODE && remotePlaces === null) ? '검색 중…' : '일치하는 목적지가 없습니다'}</div>`;
         return;
       }
-      destEl.innerHTML = items.map((d) => `
-        <div class="dest-item" data-id="${d.id}">
-          <div class="dest-main">
-            <div class="dest-name">${d.name}</div>
-            <div class="dest-sub">${d.sub}</div>
-          </div>
-          <span class="dest-dist">${d.dist || ''}</span>
-          <div class="dest-actions">
-            <button class="mini-icon-btn ${isFav(d.id) ? 'starred' : ''}" data-star="${d.id}" type="button" title="즐겨찾기">${isFav(d.id) ? '★' : '☆'}</button>
-            ${(!q && !activeCat) ? `<button class="mini-icon-btn" data-del="${d.id}" type="button" title="삭제">×</button>` : ''}
-          </div>
-        </div>
-      `).join('');
+      destEl.innerHTML = items.map((d) => portraitRowHTML(d, { showDel: (!q && !activeCat) })).join('');
       destEl.querySelectorAll('.dest-item').forEach((row) => {
         row.addEventListener('click', (e) => {
           const item = items.find((x) => x.id === row.dataset.id);
