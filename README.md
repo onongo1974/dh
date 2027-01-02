@@ -1,8 +1,20 @@
-# TeslaCluster 🚘🧭
+# MyNv (TeslaCluster) 🚘🧭
+
+> 앱 표시 이름은 **MyNv** 입니다. (번들 ID `com.onongo1974.teslacluster` · Keychain · BLE 카드키 페어링 기록은 v3 이하와 동일하게 유지)
 
 Tesla(2026 Model Y Juniper 포함, 차량 SW 2024.38 이상)와 **iPhone이 블루투스(BLE)로 직접 통신**해 실시간 계기판 정보를 읽고 간단한 차량 제어를 할 수 있으며, **카카오내비 iOS 길찾기 UI SDK(KNSDK-UI)** 로 화면 전체를 채우는 내비 지도 위에 원하는 HUD 배치를 올리는 순수 SwiftUI iOS 앱입니다. Tesla Fleet API·유료 서버 없이 차량과 폰 사이에서만 동작하고, 지도·길안내만 카카오모빌리티 서버를 이용합니다.
 
 > 개인 사용 목적의 비공식 앱이며 Tesla, Inc. 및 카카오모빌리티와 제휴·승인 관계가 없습니다.
+
+## v4.0.0 하이브리드 구성 (Swift BLE + WKWebView `cluster.html` + MyNv)
+
+- **화면**: 앱 번들의 `cluster.html`을 투명 `WKWebView`로 띄우고, 그 뒤에 네이티브 카카오내비 지도(`KNNaviView`)를 깔아요. 데모 모드·길안내 전에는 HTML 내장 목업 지도가 보입니다.
+- **가로(주행)**: BLE 속도계(80% 컴팩트) · 단속속도 표지판(과속 시 빨간 펄스) · 전비(km/kWh) · 재생 음악(시스템 Now Playing, 제목/가수) · 공기압 경고(35 psi 미만) · 배터리/주행거리 · TBT 카드 · 하단 차선 안내.
+- **세로(검색)**: 실제 장소 검색(KNSDK `reqPoiText` → Apple 지도 대체 검색) → 장소 선택 시 5개 경로 카드 시트(`+` 로 경유지 추가, 선택한 경로 옵션은 KNSDK `KNRoutePriority`/유료도로 회피로 반영) → `↱` 누르면 가로 계기판으로 돌아가 실제 길안내 시작.
+- **방향 전환**: 세로/가로 버튼과 기기 회전 모두 지원(Info.plist 세로+가로).
+- **딥링크**: `teslacluster://nav?dest=...&dlat=...&dlng=...[&via=...&vlat=...&vlng=...]`, `teslacluster://addvia?name=...&lat=...&lng=...` — `mynv://` 스킴도 동일하게 동작.
+- **브리지 API**: Swift → JS `window.TeslaCluster.update(...)` 등, JS → Swift `window.webkit.messageHandlers.teslaBridge.postMessage({type: ...})`.
+- **설정 진입**: 가로 우측 상단 ⚙️ → SwiftUI 설정(페어링·VIN·카카오 키·차량 제어·HUD 모드·방향·로그).
 
 ## v3 화면 구성 (전체 화면 카카오내비 지도 + 왼쪽 다크 글래스 클러스터)
 

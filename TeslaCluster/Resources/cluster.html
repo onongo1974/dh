@@ -1,0 +1,3580 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>MyNv</title>
+  <style>
+    :root {
+      --bg-page: #0b0d12;
+      --panel-bg: #141821;
+      --panel-border: rgba(255, 255, 255, 0.1);
+      --text-main: #f4f6fb;
+      --text-sub: #98a2b3;
+      --blue: #3b82f6;
+      --blue-bright: #60a5fa;
+      --cyan: #22d3ee;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      min-height: 100vh;
+      background: var(--bg-page);
+      color: var(--text-main);
+      font-family: var(--font);
+      overflow-x: hidden;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 20px 16px 32px;
+    }
+
+    /* ---------- WKWebView 앱 전용 풀스크린 모드 ---------- */
+    body.app-mode {
+      padding: 0;
+      gap: 0;
+      background: transparent;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+    }
+    body.app-mode .pc-header,
+    body.app-mode .control-panel,
+    body.app-mode .phone-side-btn,
+    body.app-mode .dynamic-island,
+    body.app-mode .home-indicator,
+    body.app-mode .ruler-overlay {
+      display: none !important;
+    }
+    body.app-mode .iphone-stage {
+      transform: none !important;
+      width: 100vw !important;
+      height: 100vh !important;
+    }
+    body.app-mode .iphone-frame {
+      padding: 0 !important;
+      border-radius: 0 !important;
+      background: transparent !important;
+      box-shadow: none !important;
+      border: none !important;
+      width: 100% !important;
+      height: 100% !important;
+    }
+    body.app-mode .screen {
+      width: 100% !important;
+      height: 100% !important;
+      border-radius: 0 !important;
+    }
+    /* 앱 모드: 기본은 HTML 목업 지도를 보여 주고, 네이티브 카카오내비 지도(KNNaviView)가
+       뒤에 붙으면 body.native-map 으로 목업 지도를 숨깁니다. */
+    body.app-mode .map-layer {
+      opacity: 1;
+      pointer-events: none;
+    }
+    body.app-mode.native-map .map-layer {
+      opacity: 0;
+    }
+    body.app-mode .screen {
+      background: transparent !important;
+      box-shadow: none !important;
+    }
+    body.app-mode .screen.hud-on {
+      background: #000000 !important;
+    }
+    body.app-mode .dynamic-island,
+    body.app-mode .home-indicator {
+      display: none !important;
+    }
+    body.app-mode {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    body.app-mode input,
+    body.app-mode textarea {
+      -webkit-user-select: text;
+      user-select: text;
+    }
+    /* 앱 모드 가로: 실제 기기 안전 영역(노치·홈 인디케이터)을 존중 */
+    body.app-mode .screen.island-left .hud-left-pad { left: max(52px, calc(env(safe-area-inset-left, 0px) + 4px)); }
+    body.app-mode .screen.island-right .hud-left-pad { left: max(26px, calc(env(safe-area-inset-left, 0px) + 4px)); }
+    body.app-mode .screen.island-left .hud-right-pad { right: max(30px, calc(env(safe-area-inset-right, 0px) + 8px)); }
+    body.app-mode .screen.island-right .hud-right-pad { right: max(60px, calc(env(safe-area-inset-right, 0px) + 8px)); }
+    body.app-mode .top-status { top: max(14px, calc(env(safe-area-inset-top, 0px) + 6px)); }
+    body.app-mode .top-right-bar { top: max(20px, calc(env(safe-area-inset-top, 0px) + 8px)); }
+    body.app-mode .lane-pill-wrap { bottom: max(42px, calc(env(safe-area-inset-bottom, 0px) + 8px)); }
+    /* 앱 모드 세로: 검색·경로 화면을 실제 폰 화면 전체에 꽉 채움 */
+    body.app-mode .portrait-wrap {
+      display: none;
+      width: 100vw;
+      height: 100vh;
+      padding: 0;
+    }
+    body.app-mode.mode-portrait .portrait-wrap {
+      display: flex;
+    }
+    body.app-mode.mode-portrait .stage-wrap { display: none; }
+    body.app-mode .portrait-frame {
+      width: 100%;
+      height: 100%;
+      border-radius: 0;
+      padding: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    body.app-mode .portrait-screen {
+      border-radius: 0;
+      background: #0b0f17;
+      padding-top: max(14px, env(safe-area-inset-top, 0px));
+      padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+      padding-left: max(16px, env(safe-area-inset-left, 0px));
+      padding-right: max(16px, env(safe-area-inset-right, 0px));
+    }
+    body.app-mode .portrait-island,
+    body.app-mode .portrait-home-bar {
+      display: none;
+    }
+    body.app-mode .portrait-screen .p-route-sheet {
+      padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    }
+
+    /* ---------- PC 상단 헤더 ---------- */
+    .pc-header {
+      width: 100%;
+      max-width: 980px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .pc-title {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .pc-title h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .pc-title span {
+      font-size: 12px;
+      color: var(--text-sub);
+    }
+    .pc-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .top-btn {
+      appearance: none;
+      border: 1px solid var(--panel-border);
+      background: var(--panel-bg);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .top-btn:hover {
+      background: #1f2533;
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+    .top-btn.active {
+      background: rgba(59, 130, 246, 0.18);
+      border-color: rgba(96, 165, 250, 0.6);
+      color: #dbeafe;
+    }
+
+    /* ---------- iPhone 14 Pro Max 가로 목업 ---------- */
+    .stage-wrap {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+
+    .iphone-stage {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform-origin: center center;
+    }
+
+    .iphone-frame {
+      position: relative;
+      padding: 13px;
+      border-radius: 64px;
+      background: linear-gradient(145deg, #3c404a 0%, #1c1f26 35%, #111318 70%, #2f333c 100%);
+      box-shadow:
+        0 28px 80px rgba(0, 0, 0, 0.72),
+        0 0 0 1.5px rgba(255, 255, 255, 0.18) inset,
+        0 0 0 3px #0a0b0e;
+      user-select: none;
+    }
+
+    /* 물리 측면 버튼 */
+    .phone-side-btn {
+      position: absolute;
+      background: linear-gradient(90deg, #252932, #414652, #1e2128);
+      border-radius: 3px;
+    }
+    .btn-power {
+      bottom: -3px;
+      left: 250px;
+      width: 82px;
+      height: 3.5px;
+    }
+    .btn-vol-up {
+      top: -3px;
+      left: 195px;
+      width: 54px;
+      height: 3.5px;
+    }
+    .btn-vol-down {
+      top: -3px;
+      left: 262px;
+      width: 54px;
+      height: 3.5px;
+    }
+    .btn-mute {
+      top: -3px;
+      left: 148px;
+      width: 28px;
+      height: 3.5px;
+    }
+
+    /* 실제 아이폰 14 프로 맥스 가로 해상도 논리 픽셀: 932 x 430 */
+    .screen {
+      position: relative;
+      width: 932px;
+      height: 430px;
+      border-radius: 52px;
+      overflow: hidden;
+      background: #06090f;
+      box-shadow: 0 0 0 2px #000 inset;
+    }
+
+    /* 다이나믹 아일랜드 (가로 모드: 좌측 기본, 우측 전환 가능) */
+    .dynamic-island {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 37px;
+      height: 126px;
+      border-radius: 22px;
+      background: #000000;
+      z-index: 60;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      padding-bottom: 14px;
+      pointer-events: none;
+    }
+    .screen.island-left .dynamic-island { left: 11px; }
+    .screen.island-right .dynamic-island { right: 11px; }
+
+    .island-cam {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 38% 35%, #2a3a5e 0%, #0d1324 55%, #040507 100%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    /* 홈 인디케이터 */
+    .home-indicator {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 152px;
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.36);
+      z-index: 60;
+      pointer-events: none;
+    }
+
+    /* ---------- 마우스 십자선 + 픽셀 좌표 오버레이 ---------- */
+    .ruler-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 80;
+      pointer-events: none;
+      display: none;
+    }
+    .ruler-overlay.visible {
+      display: block;
+    }
+    .ruler-line-x,
+    .ruler-line-y {
+      position: absolute;
+      background: rgba(34, 211, 238, 0.85);
+      box-shadow: 0 0 4px rgba(0, 0, 0, 0.85);
+    }
+    .ruler-line-x {
+      left: 0;
+      right: 0;
+      height: 1px;
+    }
+    .ruler-line-y {
+      top: 0;
+      bottom: 0;
+      width: 1px;
+    }
+    .ruler-dot {
+      position: absolute;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22d3ee;
+      border: 1.5px solid #041016;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 6px rgba(34, 211, 238, 0.9);
+    }
+    .ruler-badge {
+      position: absolute;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: rgba(8, 12, 20, 0.94);
+      border: 2px solid rgba(34, 211, 238, 0.85);
+      color: #67e8f9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 23px;
+      line-height: 1.1;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.72);
+    }
+    .ruler-badge span {
+      color: #cbd5e1;
+      font-weight: 500;
+    }
+    .screen.ruler-active {
+      cursor: crosshair;
+    }
+
+    /* ---------- 앞유리 반사 HUD 모드 ---------- */
+    .hud-flip-layer {
+      position: absolute;
+      inset: 0;
+      transform-origin: center center;
+    }
+    .screen.hud-on {
+      background: #000000;
+    }
+    .screen.hud-on .map-layer,
+    .screen.hud-on .nav-puck {
+      opacity: 0 !important;
+      pointer-events: none;
+    }
+    .screen.hud-on .left-scrim {
+      background: #000000;
+    }
+    .screen.hud-on .tbt-card,
+    .screen.hud-on .lane-pill,
+    .screen.hud-on .battery-pill,
+    .screen.hud-on .ble-pill,
+    .screen.hud-on .gear-btn {
+      background: #000000;
+      border-color: rgba(255, 255, 255, 0.28);
+      box-shadow: none;
+    }
+    .screen.hud-on .speed-num {
+      color: #ffffff;
+      text-shadow: 0 0 18px rgba(255, 255, 255, 0.22);
+    }
+    .screen.hud-on .tbt-dist,
+    .screen.hud-on .tbt-arrow {
+      color: #38bdf8;
+    }
+    .screen.hud-on .lane-icon.active {
+      color: #22d3ee;
+    }
+    .screen.hud-flip-y .hud-flip-layer {
+      transform: scaleY(-1);
+    }
+    .screen.hud-flip-x .hud-flip-layer {
+      transform: scaleX(-1);
+    }
+
+    /* ---------- 지도 배경 (PC 미리보기용 카카오내비 다크/라이트 모의 화면) ---------- */
+    .map-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: #141923;
+      transition: filter 0.25s, background 0.25s;
+    }
+    .map-layer.light-map {
+      background: #e9edf3;
+    }
+    .map-layer svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .map-water { fill: #1c2d45; }
+    .map-park { fill: #162620; }
+    .map-block { fill: #1c222e; }
+    .map-road-sub { stroke: #283142; stroke-width: 7; fill: none; }
+    .map-road-main { stroke: #313b4f; stroke-width: 16; fill: none; }
+    .map-label { fill: #7f8ca3; font-size: 13px; font-weight: 500; }
+    .map-poi-bg { fill: #263042; stroke: #3d4b63; stroke-width: 1; }
+    .map-poi-text { fill: #b8c4d9; font-size: 11px; font-weight: 600; }
+
+    .map-layer.light-map .map-water { fill: #c6dff7; }
+    .map-layer.light-map .map-park { fill: #cfe6d1; }
+    .map-layer.light-map .map-block { fill: #dde3ec; }
+    .map-layer.light-map .map-road-sub { stroke: #ffffff; }
+    .map-layer.light-map .map-road-main { stroke: #f8fafc; }
+    .map-layer.light-map .map-label { fill: #516075; }
+    .map-layer.light-map .map-poi-bg { fill: #ffffff; stroke: #cbd5e1; }
+    .map-layer.light-map .map-poi-text { fill: #334155; }
+
+    .map-route-casing {
+      stroke: rgba(0, 0, 0, 0.55);
+      stroke-width: 14;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+    }
+    .map-route-core {
+      stroke: #fbbf24;
+      stroke-width: 9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+    }
+
+    /* 좌측 검정 -> 투명 페이드 (속도계 X 245px 기준 밀착) */
+    .left-scrim {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      background: linear-gradient(
+        90deg,
+        rgba(0, 0, 0, 0.96) 0%,
+        rgba(0, 0, 0, 0.92) 22%,
+        rgba(0, 0, 0, 0.72) 26.3%,
+        rgba(0, 0, 0, 0.22) 32%,
+        rgba(0, 0, 0, 0) 39%
+      );
+    }
+
+    /* 안전 영역 패딩 (아일랜드 피해서 콘텐츠 배치) */
+    .hud {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .screen.island-left .hud-left-pad { left: 52px; }
+    .screen.island-right .hud-left-pad { left: 26px; }
+    .screen.island-left .hud-right-pad { right: 30px; }
+    .screen.island-right .hud-right-pad { right: 60px; }
+
+    /* 상단 좌측: 시간 · 외기 · 실내 */
+    .top-status {
+      position: absolute;
+      top: 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #f3f6fc;
+      font-size: 16px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
+    }
+    .temp-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: #d7dfec;
+      font-size: 14px;
+    }
+    .car-mini-icon {
+      width: 15px;
+      height: 15px;
+      opacity: 0.85;
+    }
+
+    /* ---------- 과속단속 규정속도 표지판 (속도계 바로 위, X 52px 왼쪽 정렬) ---------- */
+    .speed-cam-row {
+      position: absolute;
+      top: 50px;
+      width: 192px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 10px;
+      transition: opacity 0.2s;
+    }
+    .speed-cam-row.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .limit-sign {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 5.5px solid #dc2626;
+      color: #111827;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+      transition: box-shadow 0.15s, transform 0.15s;
+    }
+    .limit-sign.overspeed {
+      border-color: #ef4444;
+      animation: overspeedSignPulse 0.72s ease-in-out infinite;
+    }
+    .speed-cam-row.overspeed {
+      z-index: 6;
+    }
+    .speed-cam-row.overspeed::before {
+      content: "";
+      position: absolute;
+      inset: -16px -22px;
+      border-radius: 999px;
+      background: radial-gradient(
+        ellipse at 32% 50%,
+        rgba(239, 68, 68, 0.72) 0%,
+        rgba(220, 38, 38, 0.36) 44%,
+        rgba(239, 68, 68, 0) 78%
+      );
+      filter: blur(8px);
+      z-index: -1;
+      pointer-events: none;
+      animation: overspeedGlowPulse 0.72s ease-in-out infinite;
+    }
+    @keyframes overspeedGlowPulse {
+      0%, 100% {
+        opacity: 0.22;
+        transform: scale(0.92);
+      }
+      50% {
+        opacity: 1;
+        transform: scale(1.14);
+      }
+    }
+    @keyframes overspeedSignPulse {
+      0%, 100% {
+        box-shadow: 0 0 8px rgba(239, 68, 68, 0.45), 0 0 2px rgba(239, 68, 68, 0.5);
+        transform: scale(1.0);
+      }
+      50% {
+        box-shadow: 0 0 24px rgba(239, 68, 68, 0.98), 0 0 8px rgba(248, 113, 113, 0.95);
+        transform: scale(1.07);
+      }
+    }
+    .cam-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+    .cam-type {
+      font-size: 12px;
+      font-weight: 600;
+      color: #fca5a5;
+      letter-spacing: -0.01em;
+    }
+    .cam-dist {
+      font-size: 21px;
+      font-weight: 700;
+      color: #f8fafc;
+      line-height: 1.05;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+    }
+    .speed-num.overspeed {
+      color: #f87171;
+      text-shadow: 0 0 18px rgba(239, 68, 68, 0.72);
+    }
+    .screen.hud-on .limit-sign {
+      background: #000000;
+      color: #ffffff;
+      border-color: #ef4444;
+      box-shadow: none;
+    }
+
+    /* ---------- 좌측 밀착 원형 속도계 (X 52 ~ 244px, Y 110px~) ---------- */
+    .cluster-col {
+      position: absolute;
+      top: 105px;
+      width: 248px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      transform: scale(0.774);
+      transform-origin: top left;
+    }
+
+    .gauge-wrap {
+      position: relative;
+      width: 248px;
+      height: 196px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .gauge-wrap::after {
+      content: "";
+      position: absolute;
+      left: 30px;
+      right: 30px;
+      bottom: 0;
+      height: 1.5px;
+      background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.22) 25%, rgba(255,255,255,0.22) 75%, rgba(255,255,255,0) 100%);
+      z-index: 4;
+      pointer-events: none;
+    }
+    .gauge-svg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 248px;
+      height: 248px;
+      overflow: visible;
+    }
+
+    .gauge-center {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin-top: 38px;
+    }
+    .speed-num {
+      font-size: 86px;
+      line-height: 0.95;
+      font-weight: 500;
+      letter-spacing: -0.04em;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 2px 16px rgba(0, 0, 0, 0.65);
+    }
+
+    .power-labels {
+      width: 162px;
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      font-weight: 600;
+    }
+    .lbl-regen {
+      color: rgba(148, 163, 184, 0.45);
+      transition: color 0.15s, text-shadow 0.15s;
+    }
+    .lbl-regen.active {
+      color: #4ade80;
+      text-shadow: 0 0 10px rgba(74, 222, 128, 0.65);
+    }
+    .lbl-unit {
+      color: rgba(203, 213, 225, 0.72);
+      font-size: 12px;
+      font-weight: 400;
+      letter-spacing: 0;
+    }
+    .lbl-power {
+      color: rgba(148, 163, 184, 0.45);
+      transition: color 0.15s, text-shadow 0.15s;
+    }
+    .lbl-power.active {
+      color: #60a5fa;
+      text-shadow: 0 0 10px rgba(96, 165, 250, 0.7);
+    }
+
+    /* 기어 캡슐 P R N D */
+    .gear-pill {
+      margin-top: 16px;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      backdrop-filter: blur(8px);
+    }
+    .gear-item {
+      width: 38px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+      font-size: 17px;
+      font-weight: 800;
+      color: rgba(203, 213, 225, 0.48);
+      transition: all 0.16s ease;
+    }
+    .gear-item.active {
+      background: #2563eb;
+      color: #ffffff;
+      box-shadow: 0 0 10px rgba(37, 99, 235, 0.55);
+    }
+    .gear-item.active.park {
+      background: #475569;
+      box-shadow: none;
+    }
+    .gear-item.active.rev {
+      background: #d97706;
+      box-shadow: 0 0 10px rgba(217, 119, 6, 0.45);
+    }
+
+    /* 배터리 · 주행거리 (속도계 중심 정렬, 라운딩 박스 제거, 크기 확대, Y 375px) */
+    .battery-pill {
+      position: absolute;
+      top: 375px;
+      width: 192px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      border: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      font-size: 19px;
+      line-height: 1;
+      font-weight: 700;
+      color: #f1f5f9;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+      white-space: nowrap;
+    }
+    .bat-icon {
+      position: relative;
+      width: 32px;
+      height: 16px;
+      border: 2px solid rgba(226, 232, 240, 0.85);
+      border-radius: 3.5px;
+      padding: 1.5px;
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .bat-icon::after {
+      content: "";
+      position: absolute;
+      right: -4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 2.5px;
+      height: 6.5px;
+      border-radius: 0 1.5px 1.5px 0;
+      background: rgba(226, 232, 240, 0.8);
+    }
+    .bat-fill {
+      height: 100%;
+      border-radius: 1.5px;
+      background: #22c55e;
+      transition: width 0.2s, background 0.2s;
+    }
+    .bat-sep {
+      color: rgba(148, 163, 184, 0.55);
+      font-weight: 400;
+    }
+    .bat-range {
+      color: #cbd5e1;
+      font-weight: 400;
+    }
+
+    /* 한국식 전비 알약 (속도계 바로 아래, 숫자 크게 · 단위 작게) */
+    .eff-pill {
+      position: absolute;
+      top: 272px;
+      width: 192px;
+      display: inline-flex;
+      align-items: baseline;
+      justify-content: center;
+      gap: 4px;
+      padding: 4px 12px 5px;
+      border-radius: 999px;
+      background: rgba(20, 24, 31, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #67e8f9;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      backdrop-filter: blur(10px);
+    }
+    .eff-pill span.eff-lbl {
+      color: #94a3b8;
+      font-size: 11.5px;
+      font-weight: 600;
+      margin-right: 2px;
+    }
+    .eff-pill span.eff-num {
+      font-size: 28px;
+      line-height: 1;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: #67e8f9;
+    }
+    .eff-pill span.eff-unit {
+      color: #94a3b8;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    /* 재생 음악 (배경 박스 없는 깔끔한 2줄 텍스트: 제목 / 가수명, 가로폭 260px) */
+    .music-bar {
+      position: absolute;
+      top: 324px;
+      width: 260px;
+      max-width: 260px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 9px;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      border: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      color: #f1f5f9;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+      overflow: hidden;
+    }
+    .music-bar .music-note {
+      font-size: 17px;
+      color: #67e8f9;
+      flex-shrink: 0;
+    }
+    .music-bar .music-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+      flex: 1;
+    }
+    .music-bar .music-title {
+      font-size: 15.5px;
+      line-height: 1.2;
+      font-weight: 700;
+      color: #f1f5f9;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .music-bar .music-artist {
+      font-size: 13px;
+      line-height: 1.15;
+      font-weight: 500;
+      color: #94a3b8;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 타이어 공기압 경고 (떴을 때만 표시, 주행거리 아래 Y 400px) */
+    .tpms-alert {
+      position: absolute;
+      top: 400px;
+      width: 192px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(217, 119, 6, 0.92);
+      border: 1px solid rgba(253, 230, 138, 0.72);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+    .tpms-alert.show { display: inline-flex; }
+    .music-bar.hidden { display: none; }
+    .music-note {
+      color: #60a5fa;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .music-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .screen.hud-on .eff-pill,
+    .screen.hud-on .music-bar {
+      background: #000000;
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    /* 도어/트렁크 열림 알림 칩 (열렸을 때만 표시) */
+    .door-alert {
+      position: absolute;
+      bottom: 18px;
+      left: 274px;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(239, 68, 68, 0.9);
+      border: 1px solid rgba(254, 202, 202, 0.6);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+    .door-alert.show { display: inline-flex; }
+
+    /* ---------- 중앙 상단 TBT 길안내 카드 ---------- */
+    .tbt-card {
+      position: absolute;
+      top: 50px;
+      left: 274px;
+      min-width: 238px;
+      padding: 13px 18px;
+      border-radius: 16px;
+      background: rgba(18, 22, 30, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+    }
+    .tbt-arrow {
+      width: 38px;
+      height: 38px;
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+    .tbt-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .tbt-dist {
+      font-size: 30px;
+      line-height: 1.05;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+    }
+    .tbt-dist small {
+      font-size: 18px;
+      font-weight: 500;
+      margin-left: 2px;
+      color: #e2e8f0;
+    }
+    .tbt-road {
+      font-size: 15px;
+      font-weight: 500;
+      color: #dbe4f2;
+    }
+
+    /* ---------- 하단 차선 안내 알약 ---------- */
+    .lane-pill-wrap {
+      position: absolute;
+      bottom: 42px;
+      left: 536px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+    }
+    .lane-dist-tag {
+      font-size: 14px;
+      font-weight: 700;
+      color: #ffffff;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+      margin-left: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    .lane-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 9px 18px;
+      border-radius: 14px;
+      background: rgba(18, 22, 30, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(12px);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+    }
+    .lane-icon {
+      width: 24px;
+      height: 28px;
+      color: rgba(148, 163, 184, 0.42);
+    }
+    .lane-icon.active {
+      color: #22d3ee;
+      filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.6));
+    }
+
+    /* ---------- 내비 내 차 화살표 (PC 목업용) ---------- */
+    .nav-puck {
+      position: absolute;
+      bottom: 94px;
+      left: 590px;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 12;
+      pointer-events: none;
+    }
+    .nav-puck svg {
+      width: 22px;
+      height: 22px;
+      color: #2563eb;
+    }
+
+    /* ---------- 우측 상단 BLE + 설정 ---------- */
+    .top-right-bar {
+      position: absolute;
+      top: 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      pointer-events: auto;
+    }
+    .ble-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: rgba(18, 22, 30, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(12px);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: #f1f5f9;
+    }
+    .ble-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
+    }
+    .ble-pill.demo .ble-dot {
+      background: #f59e0b;
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.85);
+    }
+    .ble-pill.offline .ble-dot {
+      background: #ef4444;
+      box-shadow: 0 0 8px rgba(239, 68, 68, 0.85);
+    }
+
+    .gear-btn {
+      appearance: none;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: rgba(18, 22, 30, 0.8);
+      color: #f1f5f9;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+    }
+    .gear-btn:hover {
+      background: rgba(38, 45, 58, 0.92);
+    }
+
+    /* ---------- 앱 내 설정 드로어 (⚙️ 클릭 시 미리보기) ---------- */
+    .settings-drawer {
+      position: absolute;
+      inset: 0;
+      z-index: 45;
+      background: rgba(4, 6, 10, 0.56);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 18px 26px 18px 0;
+    }
+    .settings-drawer.open { display: flex; }
+    .drawer-card {
+      width: 320px;
+      max-height: 100%;
+      overflow-y: auto;
+      background: rgba(18, 22, 30, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 22px;
+      padding: 16px;
+      color: #f8fafc;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    .drawer-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .drawer-head h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .drawer-close {
+      border: none;
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .drawer-group {
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 10px;
+      margin-top: 10px;
+    }
+    .drawer-label {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-bottom: 6px;
+    }
+    .drawer-btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+    .drawer-btn {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      padding: 8px 10px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .drawer-btn:hover { background: rgba(255, 255, 255, 0.12); }
+
+    /* ---------- 카카오내비 스타일 목적지 검색 오버레이 ---------- */
+    .search-modal {
+      position: absolute;
+      inset: 0;
+      z-index: 55;
+      background: rgba(8, 11, 18, 0.94);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      display: none;
+      flex-direction: column;
+      padding: 18px 28px 18px 60px;
+      gap: 11px;
+      color: #f8fafc;
+      pointer-events: auto;
+    }
+    .screen.island-right .search-modal {
+      padding: 18px 60px 18px 28px;
+    }
+    .search-modal.open { display: flex; }
+
+    .search-top-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .search-input-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 14px;
+      padding: 0 12px;
+      height: 44px;
+    }
+    .search-input-wrap:focus-within {
+      border-color: #3b82f6;
+      background: rgba(255, 255, 255, 0.11);
+    }
+    .search-input {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 15px;
+    }
+    .search-input::placeholder { color: #8c99b0; }
+    .search-clear {
+      border: none;
+      background: rgba(255, 255, 255, 0.14);
+      color: #e2e8f0;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      font-size: 12px;
+      cursor: pointer;
+      display: none;
+    }
+    .search-clear.show { display: inline-flex; align-items: center; justify-content: center; }
+    .search-close-btn {
+      height: 44px;
+      padding: 0 16px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.07);
+      color: #e2e8f0;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .search-close-btn:hover { background: rgba(255, 255, 255, 0.14); }
+
+    .search-chip-row {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .cat-chip {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.06);
+      color: #cbd5e1;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .cat-chip:hover,
+    .cat-chip.active {
+      background: rgba(59, 130, 246, 0.24);
+      border-color: rgba(96, 165, 250, 0.65);
+      color: #e0f2fe;
+    }
+
+    .search-body {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 270px 1fr;
+      gap: 14px;
+      min-height: 0;
+    }
+    .search-col {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-height: 0;
+      overflow-y: auto;
+    }
+    .search-sec-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: #94a3b8;
+      letter-spacing: 0.02em;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .fav-item, .dest-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .fav-item:hover, .dest-item:hover {
+      background: rgba(59, 130, 246, 0.16);
+      border-color: rgba(96, 165, 250, 0.35);
+    }
+    .dest-main {
+      min-width: 0;
+      flex: 1;
+    }
+    .dest-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dest-sub {
+      font-size: 11px;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+    .dest-dist {
+      font-size: 11.5px;
+      color: #60a5fa;
+      font-weight: 600;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .dest-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .mini-icon-btn {
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      font-size: 15px;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 6px;
+    }
+    .mini-icon-btn:hover { background: rgba(255, 255, 255, 0.1); }
+    .mini-icon-btn.starred { color: #fbbf24; }
+    .empty-msg {
+      font-size: 12px;
+      color: #64748b;
+      padding: 14px 4px;
+      text-align: center;
+    }
+
+    /* ---------- 세로 모드 (출발 전 목적지 검색 · iPhone 14 Pro Max 430x932) ---------- */
+    .portrait-wrap {
+      display: none;
+      justify-content: center;
+      align-items: flex-start;
+      width: 100%;
+      padding: 6px 0 18px;
+    }
+    body.mode-portrait .stage-wrap { display: none; }
+    body.mode-portrait .control-panel { display: none; }
+    body.mode-portrait .portrait-wrap { display: flex; }
+
+    .portrait-frame {
+      position: relative;
+      width: 390px;
+      height: 780px;
+      border-radius: 52px;
+      background: linear-gradient(155deg, #323741 0%, #1b1f27 45%, #2a2f3a 100%);
+      padding: 12px;
+      box-shadow:
+        0 28px 65px rgba(0, 0, 0, 0.65),
+        inset 0 0 0 1.5px rgba(255, 255, 255, 0.22),
+        inset 0 0 0 4px rgba(0, 0, 0, 0.72);
+    }
+    .portrait-screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 42px;
+      background: linear-gradient(180deg, #0b0f17 0%, #090d14 100%);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      padding: 16px 16px 12px;
+      gap: 12px;
+      color: #f8fafc;
+    }
+    .portrait-island {
+      width: 108px;
+      height: 28px;
+      border-radius: 999px;
+      background: #000000;
+      margin: 0 auto 2px;
+      flex-shrink: 0;
+    }
+    .portrait-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .portrait-title {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #f8fafc;
+    }
+    .portrait-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(20, 24, 31, 0.88);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+      font-size: 12px;
+      font-weight: 600;
+      color: #bbf7d0;
+      font-variant-numeric: tabular-nums;
+    }
+    .portrait-search-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 14px;
+      border-radius: 16px;
+      background: rgba(25, 31, 43, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .portrait-search-input {
+      flex: 1;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: #f8fafc;
+      font-size: 15px;
+      font-weight: 500;
+      min-width: 0;
+    }
+    .portrait-search-input::placeholder { color: #64748b; }
+    .portrait-chips {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      flex-shrink: 0;
+      scrollbar-width: none;
+    }
+    .portrait-chips::-webkit-scrollbar { display: none; }
+    .portrait-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding-right: 2px;
+    }
+    .portrait-sec {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .portrait-bottom {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      flex-shrink: 0;
+    }
+    .portrait-car-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 7px;
+    }
+    .portrait-car-btn {
+      padding: 9px 4px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(25, 31, 43, 0.86);
+      color: #e2e8f0;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+    }
+    .portrait-drive-btn {
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 15px;
+      border: none;
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(37, 99, 235, 0.38);
+    }
+    .portrait-home-bar {
+      width: 126px;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.42);
+      margin: 2px auto 0;
+      flex-shrink: 0;
+    }
+
+    /* ---------- 세로 모드 2단계: 실제 카카오내비형 다중 경로 선택 지도 ---------- */
+    .p-view { display: none; flex-direction: column; flex: 1; min-height: 0; gap: 11px; }
+    .p-view.active { display: flex; }
+
+    .p-route-screen {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border-radius: 24px;
+      overflow: hidden;
+      background: #f4f3ee;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      display: flex;
+      flex-direction: column;
+    }
+    .p-route-topbar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 6;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 999px;
+      padding: 5px 8px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+    }
+    .p-back-btn, .p-plus-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: #111827;
+      font-size: 18px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .p-plus-btn {
+      border: 1.2px solid #cbd5e1;
+      color: #64748b;
+      font-size: 16px;
+      width: 26px;
+      height: 26px;
+    }
+    .p-od-inline {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: #111827;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .p-od-inline span.arr { color: #64748b; margin: 0 4px; font-weight: 400; }
+
+    .p-route-map {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background: #f5f3ec;
+      z-index: 1;
+    }
+    .p-route-screen.sheet-down .p-route-map {
+      height: 100%;
+    }
+    .p-route-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .p-route-line {
+      fill: none;
+      stroke: rgba(180, 140, 80, 0.48);
+      stroke-width: 4.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      cursor: pointer;
+      transition: stroke 0.18s, stroke-width 0.18s;
+    }
+    .p-route-line.selected {
+      stroke: #6d28d9;
+      stroke-width: 7;
+      filter: drop-shadow(0 0 5px rgba(109, 40, 217, 0.45));
+    }
+    .p-map-callout {
+      position: absolute;
+      right: 16px;
+      top: 170px;
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 6px 10px;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+      color: #111827;
+      pointer-events: none;
+    }
+    .p-map-callout .co-tag { font-size: 10px; font-weight: 700; color: #64748b; }
+    .p-map-callout .co-time { font-size: 13.5px; font-weight: 800; line-height: 1.15; }
+    .p-map-callout.picked {
+      left: 16px;
+      right: auto;
+      top: 184px;
+      background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
+      color: #ffffff;
+      box-shadow: 0 6px 16px rgba(109, 40, 217, 0.36);
+    }
+    .p-map-callout.picked .co-tag { color: #ede9fe; }
+    .p-sheet-grab-btn {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 6px 0 4px;
+      border: none;
+      background: transparent;
+      cursor: grab;
+      touch-action: none;
+      flex-shrink: 0;
+    }
+    .p-sheet-grab-btn:active { cursor: grabbing; }
+
+    .p-route-sheet {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 68%;
+      z-index: 6;
+      background: #ffffff;
+      border-radius: 22px 22px 0 0;
+      padding: 8px 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.12);
+      transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .p-route-screen.sheet-down .p-route-sheet {
+      height: 38%;
+    }
+    .p-sheet-grab {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      margin: 0 auto 2px;
+      flex-shrink: 0;
+    }
+    .p-sheet-tabs {
+      display: inline-flex;
+      background: #eef1f5;
+      border-radius: 999px;
+      padding: 2px;
+      align-self: flex-start;
+      flex-shrink: 0;
+    }
+    .p-stab {
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #94a3b8;
+    }
+    .p-stab.active {
+      background: #ffffff;
+      color: #111827;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }
+    .p-route-cards {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding-right: 1px;
+    }
+    .p-rcard {
+      width: 100%;
+      padding: 10px 11px;
+      border-radius: 14px;
+      border: 1.5px solid #e2e8f0;
+      background: #f8fafc;
+      color: #0f172a;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+    }
+    .p-rcard.selected {
+      border-color: #7c3aed;
+      background: linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%);
+      box-shadow: 0 4px 12px rgba(124, 58, 237, 0.16);
+    }
+    .p-rcard-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+    .p-rcard-top {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      color: #475569;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .p-ai-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #6366f1, #7c3aed);
+      color: #fff;
+      font-size: 8.5px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    .p-rcard-tag { font-weight: 700; color: #0f172a; }
+    .p-rcard-bot {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .p-rcard-time {
+      font-size: 18px;
+      font-weight: 800;
+      color: #0f172a;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+    }
+    .p-rcard-sub {
+      font-size: 11px;
+      font-weight: 600;
+      color: #6d28d9;
+    }
+    .p-go-btn {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      border: none;
+      background: #cbd5e1;
+      color: #ffffff;
+      font-size: 20px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .p-rcard.selected .p-go-btn {
+      background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%);
+      box-shadow: 0 4px 10px rgba(109, 40, 217, 0.32);
+    }
+    .p-go-btn:active { transform: scale(0.95); }
+
+    /* ---------- 세로 검색 중 기존 안내 유지 배너 ---------- */
+    .p-active-nav-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, rgba(37, 99, 235, 0.24) 0%, rgba(29, 78, 216, 0.16) 100%);
+      border: 1px solid rgba(59, 130, 246, 0.45);
+      flex-shrink: 0;
+    }
+    .p-active-nav-banner.show { display: flex; }
+    .p-anb-info {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+      flex: 1;
+    }
+    .p-anb-tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #60a5fa;
+    }
+    .p-anb-dest {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .p-anb-actions {
+      display: inline-flex;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .p-anb-btn {
+      padding: 5px 9px;
+      border-radius: 9px;
+      border: none;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .p-anb-btn.resume { background: #2563eb; color: #ffffff; }
+    .p-anb-btn.stop { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+
+    /* ---------- PC 테스트 컨트롤 패널 ---------- */
+    .control-panel {
+      width: 100%;
+      max-width: 960px;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      padding: 16px 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px 18px;
+    }
+    .ctrl-box {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .ctrl-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text-sub);
+    }
+    .ctrl-row strong {
+      color: var(--text-main);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--blue);
+      cursor: pointer;
+    }
+    .seg-group {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .seg-btn {
+      flex: 1;
+      min-width: 38px;
+      appearance: none;
+      border: 1px solid var(--panel-border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-sub);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 8px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #fff;
+    }
+    .seg-btn.green.active {
+      background: #16a34a;
+      border-color: #22c55e;
+    }
+    .seg-btn.amber.active {
+      background: #d97706;
+      border-color: #f59e0b;
+    }
+    .seg-btn.red.active {
+      background: #dc2626;
+      border-color: #ef4444;
+    }
+    .hint-note {
+      grid-column: 1 / -1;
+      font-size: 11.5px;
+      color: #7e8aa0;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      padding-top: 10px;
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- PC 상단 바 -->
+  <div class="pc-header">
+    <div class="pc-title">
+      <h1>MyNv 웹 클러스터</h1>
+      <span>iPhone 14 Pro Max 가로 (932×430)</span>
+    </div>
+    <div class="pc-actions">
+      <button class="top-btn" id="btnOrientation" type="button">📱 세로(검색) 보기</button>
+      <button class="top-btn active" id="btnAutoDrive" type="button">▶ 자동 주행 데모</button>
+      <button class="top-btn" id="btnOpenSearchTop" type="button">🔍 목적지 검색</button>
+      <button class="top-btn" id="btnHudMode" type="button">HUD: OFF</button>
+      <button class="top-btn active" id="btnCamTop" type="button">단속: ON</button>
+      <button class="top-btn active" id="btnOverspeedTop" type="button">과속 경고: ON</button>
+      <button class="top-btn" id="btnTpmsTop" type="button">공기압 경고: OFF</button>
+      <button class="top-btn active" id="btnMusicTop" type="button">노래: ON</button>
+      <button class="top-btn active" id="btnRuler" type="button">┼ 좌표 눈금자: ON</button>
+      <button class="top-btn" id="btnIslandSide" type="button">아일랜드: 좌측</button>
+      <button class="top-btn" id="btnMapTheme" type="button">지도: 야간</button>
+      <button class="top-btn" id="btnAppMode" type="button">테두리 숨김 (앱 화면)</button>
+    </div>
+  </div>
+
+  <!-- iPhone 14 Pro Max 가로 프레임 -->
+  <div class="stage-wrap" id="stageWrap">
+    <div class="iphone-stage" id="iphoneStage">
+      <div class="iphone-frame">
+        <div class="phone-side-btn btn-mute"></div>
+        <div class="phone-side-btn btn-vol-up"></div>
+        <div class="phone-side-btn btn-vol-down"></div>
+        <div class="phone-side-btn btn-power"></div>
+
+        <div class="screen island-left ruler-active" id="screen">
+          <!-- 다이나믹 아일랜드 -->
+          <div class="dynamic-island"><div class="island-cam"></div></div>
+          <div class="home-indicator"></div>
+
+          <!-- 마우스 십자선 + 932×430 픽셀 좌표 오버레이 -->
+          <div class="ruler-overlay" id="rulerOverlay">
+            <div class="ruler-line-x" id="rulerLineX"></div>
+            <div class="ruler-line-y" id="rulerLineY"></div>
+            <div class="ruler-dot" id="rulerDot"></div>
+            <div class="ruler-badge" id="rulerBadge">X 0 · Y 0 px</div>
+          </div>
+
+          <div class="hud-flip-layer">
+          <!-- PC 미리보기용 모의 지도 (앱 WKWebView 모드에서는 자동 숨김) -->
+          <div class="map-layer" id="mapLayer">
+            <svg viewBox="0 0 932 430" preserveAspectRatio="xMidYMid slice">
+              <!-- 한강 수변 & 공원 -->
+              <path class="map-water" d="M 790 -10 L 950 -10 L 950 440 L 820 440 C 790 300 770 160 790 -10 Z" />
+              <path class="map-park" d="M 655 -10 L 792 -10 C 772 160 792 300 822 440 L 668 440 C 655 290 662 120 655 -10 Z" />
+              <!-- 건물 블록 -->
+              <rect class="map-block" x="380" y="34" width="110" height="82" rx="10" />
+              <rect class="map-block" x="515" y="18" width="112" height="106" rx="10" />
+              <rect class="map-block" x="374" y="142" width="128" height="110" rx="10" />
+              <rect class="map-block" x="526" y="148" width="108" height="108" rx="10" />
+              <rect class="map-block" x="390" y="280" width="124" height="112" rx="10" />
+              <rect class="map-block" x="542" y="288" width="96" height="116" rx="10" />
+              <!-- 보조 도로 -->
+              <path class="map-road-sub" d="M 350 130 L 662 130" />
+              <path class="map-road-sub" d="M 350 268 L 662 268" />
+              <path class="map-road-sub" d="M 510 -10 L 510 440" />
+              <path class="map-road-sub" d="M 730 -10 C 718 140 732 290 742 440" />
+              <path class="map-road-sub" d="M 742 290 L 932 225" stroke-dasharray="6 6" />
+              <!-- 주행 경로 (노란색) -->
+              <path class="map-road-main" d="M 612 440 L 612 200 C 612 120 630 60 662 -10" />
+              <path class="map-route-casing" d="M 612 440 L 612 200 C 612 120 630 60 662 -10" />
+              <path class="map-route-core" d="M 612 440 L 612 200 C 612 120 630 60 662 -10" />
+              <!-- 지도 라벨 -->
+              <text class="map-label" x="458" y="24">한신교회</text>
+              <text class="map-label" x="404" y="198">신반포</text>
+              <text class="map-label" x="528" y="220">아크로리버</text>
+              <text class="map-label" x="415" y="340">신반포25</text>
+              <text class="map-label" x="724" y="340">그라스정원</text>
+              <rect class="map-poi-bg" x="652" y="54" width="32" height="18" rx="9" />
+              <text class="map-poi-text" x="668" y="67" text-anchor="middle">CU</text>
+            </svg>
+          </div>
+
+          <!-- 내 차 화살표 (PC 미리보기용) -->
+          <div class="nav-puck" id="navPuck">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M12 2L4.5 20.3l.7.7L12 18l6.8 3 .7-.7L12 2z" />
+            </svg>
+          </div>
+
+          <!-- 좌측 검정 페이드 -->
+          <div class="left-scrim"></div>
+
+          <!-- 계기판 HUD 오버레이 -->
+          <div class="hud">
+            <!-- 상단 좌측: 시간 · 외기 · 실내 -->
+            <div class="top-status hud-left-pad">
+              <span id="uiClock">오전 10:05</span>
+              <span class="temp-item" id="uiOutTemp">-2°C</span>
+              <span class="temp-item">
+                <svg class="car-mini-icon" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M5 11l1.5-4.5h11L19 11v7h-2v-2H7v2H5v-7zm2.2-1h9.6l-.9-2.5H8.1L7.2 10zM8 14a1 1 0 100-2 1 1 0 000 2zm8 0a1 1 0 100-2 1 1 0 000 2z"/>
+                </svg>
+                <span id="uiInTemp">21°</span>
+              </span>
+            </div>
+
+            <!-- 과속단속 규정속도 표지판 (속도계 바로 위) -->
+            <div class="speed-cam-row hud-left-pad" id="speedCamRow">
+              <div class="limit-sign" id="uiLimitSign">80</div>
+              <div class="cam-meta">
+                <div class="cam-type" id="uiCamType">고정식 단속</div>
+                <div class="cam-dist" id="uiCamDist">350m</div>
+              </div>
+            </div>
+
+            <!-- 좌측 80% 속도계 + 배터리 알약 -->
+            <div class="cluster-col hud-left-pad">
+              <div class="gauge-wrap">
+                <svg class="gauge-svg" viewBox="0 0 248 248">
+                  <defs>
+                    <linearGradient id="powerGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#1d4ed8" />
+                      <stop offset="65%" stop-color="#3b82f6" />
+                      <stop offset="100%" stop-color="#93c5fd" />
+                    </linearGradient>
+                    <linearGradient id="regenGrad" x1="100%" y1="100%" x2="0%" y2="0%">
+                      <stop offset="0%" stop-color="#15803d" />
+                      <stop offset="65%" stop-color="#22c55e" />
+                      <stop offset="100%" stop-color="#86efac" />
+                    </linearGradient>
+                  </defs>
+                  <!-- 외곽 어두운 링 -->
+                  <circle cx="124" cy="124" r="118" fill="rgba(4,6,10,0.72)" stroke="rgba(255,255,255,0.28)" stroke-width="2" />
+                  <!-- 눈금 -->
+                  <g id="gaugeTicks"></g>
+                  <!-- 우측 POWER 트랙 -->
+                  <path d="M 227 172 A 113 113 0 0 0 227 76" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="11" stroke-linecap="butt" />
+                  <!-- 우측 POWER 활성 호 -->
+                  <path id="powerArc" d="" fill="none" stroke="url(#powerGrad)" stroke-width="11" stroke-linecap="butt" />
+                  <!-- 좌측 REGEN 트랙 -->
+                  <path d="M 21 172 A 113 113 0 0 1 21 76" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="11" stroke-linecap="butt" />
+                  <!-- 좌측 REGEN 활성 호 -->
+                  <path id="regenArc" d="" fill="none" stroke="url(#regenGrad)" stroke-width="11" stroke-linecap="butt" />
+                </svg>
+
+                <div class="gauge-center">
+                  <div class="speed-num" id="uiSpeed">60</div>
+                  <div class="power-labels">
+                    <span class="lbl-regen" id="lblRegen">REGEN</span>
+                    <span class="lbl-unit">km/h</span>
+                    <span class="lbl-power active" id="lblPower">POWER</span>
+                  </div>
+                  <div class="gear-pill">
+                    <div class="gear-item" data-gear="P">P</div>
+                    <div class="gear-item" data-gear="R">R</div>
+                    <div class="gear-item" data-gear="N">N</div>
+                    <div class="gear-item active" data-gear="D">D</div>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+
+            <!-- 한국식 전비 (Y 274px) -->
+            <div class="eff-pill hud-left-pad">
+              <span class="eff-lbl">전비</span>
+              <span class="eff-num" id="uiEff">6.2</span>
+              <span class="eff-unit">km/kWh</span>
+            </div>
+
+            <!-- 재생 음악 (2줄: 제목 / 가수명, Y 302px) -->
+            <div class="music-bar hud-left-pad" id="musicBar">
+              <span class="music-note">♪</span>
+              <div class="music-meta">
+                <span class="music-title" id="uiMusicTitle">어떻게 이별까지 사랑하겠어, 널 사랑하는 거지</span>
+                <span class="music-artist" id="uiMusicArtist">악뮤 (AKMU)</span>
+              </div>
+            </div>
+
+            <!-- 타이어 공기압 경고 (떴을 때만 표시, Y 342px) -->
+            <div class="tpms-alert hud-left-pad" id="tpmsAlert">⚠ 공기압 · 뒷좌 36 psi</div>
+
+            <!-- 배터리 · 주행거리 알약 (Y 375px) -->
+            <div class="battery-pill hud-left-pad">
+              <div class="bat-icon">
+                <div class="bat-fill" id="uiBatFill" style="width: 75%;"></div>
+              </div>
+              <span id="uiBatPct">75%</span>
+              <span class="bat-sep">·</span>
+              <span class="bat-range" id="uiRange">342 km</span>
+            </div>
+
+            <!-- 중앙 상단 TBT 카드 -->
+            <div class="tbt-card" id="uiTbtCard">
+              <svg class="tbt-arrow" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M14 5l6 5.5-6 5.5v-3.5H9.5c-1.4 0-2.5 1.1-2.5 2.5v5H4v-5c0-3 2.5-5.5 5.5-5.5H14V5z"/>
+              </svg>
+              <div class="tbt-text">
+                <div class="tbt-dist"><span id="uiTbtDist">320</span><small>m</small></div>
+                <div class="tbt-road" id="uiTbtRoad">영동대로</div>
+              </div>
+            </div>
+
+            <!-- 하단 차선 안내 알약 -->
+            <div class="lane-pill-wrap" id="uiLaneWrap">
+              <div class="lane-dist-tag" id="uiLaneDist">450m</div>
+              <div class="lane-pill" id="uiLanePill">
+                <!-- 유턴 (비활성) -->
+                <svg class="lane-icon" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16 24V9a4 4 0 0 0-8 0v8" />
+                  <path d="M4.5 13.5L8 17l3.5-3.5" />
+                </svg>
+                <!-- 직진 (활성) -->
+                <svg class="lane-icon active" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 24V5" />
+                  <path d="M6.5 10.5L12 5l5.5 5.5" />
+                </svg>
+                <!-- 직진 (활성) -->
+                <svg class="lane-icon active" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 24V5" />
+                  <path d="M6.5 10.5L12 5l5.5 5.5" />
+                </svg>
+                <!-- 우회전 (비활성) -->
+                <svg class="lane-icon" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 24v-9a5 5 0 0 1 5-5h6" />
+                  <path d="M15.5 6.5L19 10l-3.5 3.5" />
+                </svg>
+              </div>
+            </div>
+
+            <!-- 도어 열림 배지 -->
+            <div class="door-alert" id="doorAlert">⚠ 도어 · 트렁크 열림 감지</div>
+
+            <!-- 우측 상단 BLE + 검색 + 설정 버튼 -->
+            <div class="top-right-bar hud-right-pad">
+              <div class="ble-pill" id="uiBlePill">
+                <span class="ble-dot"></span>
+                <span id="uiBleText">BLE</span>
+              </div>
+              <button class="gear-btn" id="btnOpenSearchMain" type="button" title="목적지 검색">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M20 20l-3.6-3.6" />
+                </svg>
+              </button>
+              <button class="gear-btn" id="btnOpenSettings" type="button" title="설정">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M19.14 12.94a7.43 7.43 0 0 0 .05-.94 7.43 7.43 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.28 7.28 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.49-.42h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.54-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.43 7.43 0 0 0-.05.94c0 .32.02.63.05.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.4 1.04.71 1.62.94l.36 2.54a.5.5 0 0 0 .49.42h3.84a.5.5 0 0 0 .49-.42l.36-2.54c.58-.23 1.12-.54 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/>
+                </svg>
+              </button>
+            </div>
+
+            <!-- 앱 내 설정 드로어 미리보기 -->
+            <div class="settings-drawer" id="settingsDrawer">
+              <div class="drawer-card">
+                <div class="drawer-head">
+                  <h2>MyNv 설정</h2>
+                  <button class="drawer-close" id="btnCloseSettings" type="button">✕</button>
+                </div>
+                <div class="drawer-label">연결 상태: 모델 Y 주니퍼 RWD (BLE 직결)</div>
+                <div class="drawer-group">
+                  <div class="drawer-label">카카오내비</div>
+                  <div class="drawer-btn-grid">
+                    <button class="drawer-btn" id="btnOpenSearchDrawer" type="button">목적지 검색</button>
+                    <button class="drawer-btn" id="btnStopNavDrawer" type="button">길안내 종료</button>
+                  </div>
+                </div>
+                <div class="drawer-group">
+                  <div class="drawer-label">차량 제어 (실차 연결 시)</div>
+                  <div class="drawer-btn-grid">
+                    <button class="drawer-btn" id="btnCtlLock" type="button">도어 잠금/해제</button>
+                    <button class="drawer-btn" id="btnCtlTrunk" type="button">트렁크</button>
+                    <button class="drawer-btn" id="btnCtlFrunk" type="button">프렁크 열기</button>
+                    <button class="drawer-btn" id="btnCtlClimate" type="button">공조 켜기/끄기</button>
+                  </div>
+                </div>
+                <div class="drawer-group">
+                  <div class="drawer-label">화면 · HUD 모드 (앞유리 반사용)</div>
+                  <div class="drawer-btn-grid">
+                    <button class="drawer-btn" id="drawerHudFlipY" type="button">HUD 상하 반전</button>
+                    <button class="drawer-btn" id="drawerHudFlipX" type="button">HUD 좌우 반전</button>
+                  </div>
+                </div>
+                <div class="drawer-group">
+                  <div class="drawer-label">앱 설정</div>
+                  <div class="drawer-btn-grid">
+                    <button class="drawer-btn" id="btnOpenNativeSettings" type="button">앱 설정 · 페어링 (VIN·키)</button>
+                  </div>
+                </div>
+                <div class="drawer-group">
+                  <div class="drawer-label">UI 버전</div>
+                  <div style="font-size:12px; color:#cbd5e1;">web-cluster v2.0 · MyNv 하이브리드</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 카카오내비 스타일 목적지 검색 오버레이 -->
+            <div class="search-modal" id="searchModal">
+              <div class="search-top-row">
+                <div class="search-input-wrap">
+                  <span style="color:#60a5fa; font-size:15px;">🔍</span>
+                  <input class="search-input" id="searchInput" type="text" placeholder="목적지, 도로명, 충전소 검색 (예: 수퍼차저, 스타벅스)" autocomplete="off" />
+                  <button class="search-clear" id="searchClear" type="button" title="지우기">×</button>
+                </div>
+                <button class="search-close-btn" id="btnCloseSearch" type="button">닫기</button>
+              </div>
+              <div class="search-chip-row" id="searchChips">
+                <button class="cat-chip" data-cat="수퍼차저" type="button">⚡ 수퍼차저</button>
+                <button class="cat-chip" data-cat="EV충전" type="button">🔌 EV 충전소</button>
+                <button class="cat-chip" data-cat="주차장" type="button">🅿️ 주차장</button>
+                <button class="cat-chip" data-cat="카페" type="button">☕ 카페</button>
+                <button class="cat-chip" data-cat="마트" type="button">🛒 마트</button>
+              </div>
+              <div class="search-body">
+                <div class="search-col">
+                  <div class="search-sec-title"><span>★ 즐겨찾기</span></div>
+                  <div id="favList" style="display:flex; flex-direction:column; gap:6px;"></div>
+                </div>
+                <div class="search-col">
+                  <div class="search-sec-title">
+                    <span id="rightListTitle">최근 목적지</span>
+                    <button class="mini-icon-btn" id="btnClearRecent" type="button" style="font-size:11px;">전체삭제</button>
+                  </div>
+                  <div id="destList" style="display:flex; flex-direction:column; gap:6px;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- iPhone 14 Pro Max 세로 프레임 (출발 전 목적지 검색 모드) -->
+  <div class="portrait-wrap" id="portraitWrap">
+    <div class="portrait-frame">
+      <div class="portrait-screen">
+        <div class="portrait-island"></div>
+
+        <!-- 세로 1단계: 목적지 검색 화면 -->
+        <div class="p-view active" id="pSearchView">
+          <div class="portrait-header">
+            <div class="portrait-title">MyNv</div>
+            <div class="portrait-status">● BLE · <span id="pBatText">75% · 342km</span></div>
+          </div>
+          <!-- 기존 길안내가 유지 중일 때 표시되는 미니 배너 -->
+          <div class="p-active-nav-banner" id="pActiveNavBanner">
+            <div class="p-anb-info">
+              <span class="p-anb-tag">● 길안내 유지 중 · <span id="pAnbDist">450m</span></span>
+              <span class="p-anb-dest" id="pAnbDest">스타벅스 서울웨이브아트센터점</span>
+            </div>
+            <div class="p-anb-actions">
+              <button class="p-anb-btn resume" id="pAnbResume" type="button">↩ 복귀</button>
+              <button class="p-anb-btn stop" id="pAnbStop" type="button">종료</button>
+            </div>
+          </div>
+          <div class="portrait-search-wrap">
+            <span style="color:#60a5fa; font-size:16px;">🔍</span>
+            <input class="portrait-search-input" id="pSearchInput" type="text" placeholder="목적지, 도로명, 충전소 검색" autocomplete="off" />
+            <button class="search-clear" id="pSearchClear" type="button" title="지우기">×</button>
+          </div>
+          <div class="portrait-chips" id="pSearchChips">
+            <button class="cat-chip" data-cat="수퍼차저" type="button">⚡ 수퍼차저</button>
+            <button class="cat-chip" data-cat="EV충전" type="button">🔌 EV 충전소</button>
+            <button class="cat-chip" data-cat="주차장" type="button">🅿️ 주차장</button>
+            <button class="cat-chip" data-cat="카페" type="button">☕ 카페</button>
+            <button class="cat-chip" data-cat="마트" type="button">🛒 마트</button>
+          </div>
+          <div class="portrait-scroll">
+            <div class="portrait-sec">
+              <div class="search-sec-title"><span>★ 즐겨찾기</span></div>
+              <div id="pFavList" style="display:flex; flex-direction:column; gap:6px;"></div>
+            </div>
+            <div class="portrait-sec">
+              <div class="search-sec-title">
+                <span id="pRightListTitle">최근 목적지</span>
+                <button class="mini-icon-btn" id="pBtnClearRecent" type="button" style="font-size:11px;">전체삭제</button>
+              </div>
+              <div id="pDestList" style="display:flex; flex-direction:column; gap:6px;"></div>
+            </div>
+          </div>
+          <div class="portrait-bottom">
+            <div class="portrait-car-grid">
+              <button class="portrait-car-btn" id="pCtlLock" type="button">🔒 잠금</button>
+              <button class="portrait-car-btn" id="pCtlTrunk" type="button">🧳 트렁크</button>
+              <button class="portrait-car-btn" id="pCtlFrunk" type="button">📦 프렁크</button>
+              <button class="portrait-car-btn" id="pCtlClimate" type="button">❄️ 공조</button>
+            </div>
+            <button class="portrait-drive-btn" id="btnToLandscape" type="button">🚗 주행 화면(가로)으로 전환</button>
+          </div>
+        </div>
+
+        <!-- 세로 2단계: 실제 카카오내비형 다중 경로 선택 지도 화면 (5개 경로) -->
+        <div class="p-view" id="pRouteView">
+          <div class="p-route-screen">
+            <div class="p-route-topbar">
+              <button class="p-back-btn" id="btnRouteBack" type="button" title="검색으로 돌아가기">←</button>
+              <div class="p-od-inline">현위치<span class="arr">→</span><span id="pRouteDestName">스타벅스 서울웨이브아트센터점</span></div>
+              <button class="p-plus-btn" id="pPlusBtn" type="button" title="경유지 추가">+</button>
+            </div>
+
+            <div class="p-route-map">
+              <svg class="p-route-svg" viewBox="0 0 360 660" preserveAspectRatio="xMidYMid slice">
+                <rect width="360" height="660" fill="#f5f3ec" />
+                <path d="M -10 190 C 75 140, 165 225, 255 165 C 310 130, 340 148, 380 128" fill="none" stroke="#bae6fd" stroke-width="28" stroke-linecap="round" />
+                <g stroke="#e7e3d8" stroke-width="2">
+                  <line x1="0" y1="110" x2="360" y2="110" />
+                  <line x1="0" y1="260" x2="360" y2="260" />
+                  <line x1="0" y1="390" x2="360" y2="390" />
+                  <line x1="95" y1="0" x2="95" y2="660" />
+                  <line x1="225" y1="0" x2="225" y2="660" />
+                </g>
+
+                <!-- 5개 경로 (탭하여 즉시 전환) -->
+                <g id="pRouteLinesGroup">
+                  <path class="p-route-line" data-route="hw" d="M 68 330 C 132 340, 210 310, 254 240 C 278 200, 286 168, 290 128" />
+                  <path class="p-route-line" data-route="free" d="M 68 330 C 50 250, 82 195, 130 170 C 188 140, 244 134, 290 128" />
+                  <path class="p-route-line" data-route="fast" d="M 68 330 C 110 290, 178 278, 224 220 C 254 182, 272 152, 290 128" />
+                  <path class="p-route-line" data-route="rec" d="M 68 330 C 96 268, 146 232, 198 196 C 240 166, 266 144, 290 128" />
+                  <path class="p-route-line selected" data-route="wide" d="M 68 330 C 116 306, 162 258, 206 214 C 244 176, 270 148, 290 128" />
+                </g>
+
+                <!-- 출발 / 도착 핀 -->
+                <circle cx="68" cy="330" r="8.5" fill="#2563eb" stroke="#ffffff" stroke-width="3" />
+                <rect x="48" y="302" width="40" height="19" rx="9.5" fill="#2563eb" />
+                <text x="68" y="315" fill="#ffffff" font-size="10" font-weight="700" text-anchor="middle">출발</text>
+
+                <circle cx="290" cy="128" r="9" fill="#ef4444" stroke="#ffffff" stroke-width="3" />
+              </svg>
+              <div class="p-map-callout picked" id="pCalloutPicked">
+                <div class="co-tag" id="pCalloutTag">내비추천</div>
+                <div class="co-time" id="pCalloutTime">32분</div>
+              </div>
+              <div class="p-map-callout" id="pCalloutRec" style="display:none;">
+                <div class="co-tag">내비추천</div>
+                <div class="co-time" id="pCalloutRecTime">32분</div>
+              </div>
+            </div>
+
+            <div class="p-route-sheet" id="pRouteSheet">
+              <button class="p-sheet-grab-btn" id="pSheetGrab" type="button" title="탭하거나 드래그하여 지도 크기 조절">
+                <span class="p-sheet-grab"></span>
+              </button>
+              <div class="p-sheet-tabs">
+                <span class="p-stab active">실시간</span>
+                <span class="p-stab">어린이 안심</span>
+              </div>
+              <div class="p-route-cards" id="pRouteCards"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="portrait-home-bar"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PC 테스트 컨트롤 패널 (앱 모드에서는 숨겨짐) -->
+  <div class="control-panel">
+    <div class="ctrl-box">
+      <div class="ctrl-row"><span>속도 (km/h)</span><strong id="valSpeed">60 km/h</strong></div>
+      <input type="range" id="inSpeed" min="0" max="180" value="60" />
+    </div>
+
+    <div class="ctrl-box">
+      <div class="ctrl-row"><span>출력 / 회생제동 (kW)</span><strong id="valPower">+32 kW</strong></div>
+      <input type="range" id="inPower" min="-80" max="200" value="32" />
+    </div>
+
+    <div class="ctrl-box">
+      <div class="ctrl-row"><span>배터리 잔량</span><strong id="valBattery">75% (342 km)</strong></div>
+      <input type="range" id="inBattery" min="0" max="100" value="75" />
+    </div>
+
+    <div class="ctrl-box">
+      <div class="ctrl-row"><span>외기 온도</span><strong id="valOutTemp">-2°C</strong></div>
+      <input type="range" id="inOutTemp" min="-20" max="40" value="-2" />
+    </div>
+
+    <div class="ctrl-box">
+      <div class="ctrl-row"><span>규정속도 (단속)</span><strong id="valLimit">80 km/h</strong></div>
+      <input type="range" id="inLimit" min="30" max="120" step="10" value="80" />
+    </div>
+
+    <div class="ctrl-box">
+      <div class="ctrl-row"><span>기어</span></div>
+      <div class="seg-group" id="gearControls">
+        <button class="seg-btn" data-g="P" type="button">P</button>
+        <button class="seg-btn" data-g="R" type="button">R</button>
+        <button class="seg-btn" data-g="N" type="button">N</button>
+        <button class="seg-btn active" data-g="D" type="button">D</button>
+      </div>
+    </div>
+
+    <div class="ctrl-box">
+      <div class="ctrl-row"><span>한국식 전비 (km/kWh)</span><strong id="valEff">6.2 km/kWh</strong></div>
+      <input type="range" id="inEff" min="3.0" max="10.0" step="0.1" value="6.2" />
+    </div>
+
+    <div class="ctrl-box">
+      <div class="ctrl-row"><span>BLE 상태 · 알림</span></div>
+      <div class="seg-group">
+        <button class="seg-btn green active" id="togBleOk" type="button">BLE</button>
+        <button class="seg-btn amber" id="togBleDemo" type="button">DEMO</button>
+        <button class="seg-btn red" id="togDoor" type="button">열림</button>
+        <button class="seg-btn amber" id="togTpms" type="button">TPMS</button>
+        <button class="seg-btn active" id="togMusic" type="button">음악</button>
+        <button class="seg-btn active" id="togCam" type="button">단속</button>
+      </div>
+    </div>
+
+    <div class="hint-note">
+      💡 <strong>BLE 직결 기준</strong>으로 실제 받아올 수 있는 항목만 남긴 1차 수정 시안입니다 (깜빡이·비상등 제거).
+      iOS <strong>WKWebView</strong>에서는 <code>?mode=app</code>(또는 <code>teslaBridge</code> 핸들러)으로 상단 바·테두리·하단 컨트롤이 자동 숨겨지고
+      <code>window.TeslaCluster.update({ speed, powerKw, gear, batteryPct, rangeKm, outsideTempC, insideTempC, doorOpen, bleState })</code>로
+      실차 BLE 데이터가 실시간 연결됩니다.
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      speed: 60,
+      powerKw: 32,
+      gear: 'D',
+      batteryPct: 75,
+      outsideTempC: -2,
+      insideTempC: 21,
+      doorOpen: false,
+      bleState: 'connected', // connected | demo | offline
+      islandSide: 'left',
+      lightMap: false,
+      autoDrive: true,
+      tbtVisible: true,
+      laneVisible: true,
+      lanes: null,
+      rangeKm: null,
+      hudMode: 'off', // off | flip-y | flip-x
+      tbtDist: 320,
+      tbtRoad: '영동대로',
+      laneDist: 450,
+      showCam: true,
+      overspeedAlert: true,
+      speedLimit: 80,
+      camType: '고정식 단속',
+      camDist: 350,
+      efficiencyKmPerKwh: 6.2,
+      tpmsAlert: false,
+      tpmsText: '⚠ 공기압 · 뒷좌 36 psi',
+      showMusic: true,
+      musicTitle: '어떻게 이별까지 사랑하겠어, 널 사랑하는 거지',
+      musicArtist: '악뮤 (AKMU)'
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    // WKWebView(MyNv 앱) 안에서 실행 중인지 판별합니다. (?mode=app 또는 teslaBridge 핸들러 존재)
+    const APP_MODE = new URLSearchParams(location.search).get('mode') === 'app' ||
+      !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.teslaBridge);
+
+    // JS → Swift 브리지 메시지
+    function bridgeSend(type, extra = {}) {
+      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.teslaBridge;
+      if (!handler) return false;
+      try { handler.postMessage(Object.assign({ type }, extra)); return true; } catch (e) { return false; }
+    }
+
+    // 차선 안내 화살표 SVG (turnType 비트마스크 → kind)
+    function laneIconSvg(kind, active) {
+      const cls = 'lane-icon' + (active ? ' active' : '');
+      const sw = active ? '3' : '2.6';
+      const open = `<svg class="${cls}" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">`;
+      if (kind === 'left') return `${open}<path d="M16 24V9a4 4 0 0 0-8 0v8" /><path d="M4.5 13.5L8 17l3.5-3.5" /></svg>`;
+      if (kind === 'right') return `${open}<path d="M8 24v-9a5 5 0 0 1 5-5h6" /><path d="M15.5 6.5L19 10l-3.5 3.5" /></svg>`;
+      if (kind === 'uturn') return `${open}<path d="M16 24V9a4 4 0 0 0-8 0v8" /><path d="M4.5 13.5L8 17l3.5-3.5" /></svg>`;
+      return `${open}<path d="M12 24V5" /><path d="M6.5 10.5L12 5l5.5 5.5" /></svg>`;
+    }
+
+    function renderLanes() {
+      if (!state.lanes) return;
+      const pill = $('uiLanePill');
+      if (!pill) return;
+      pill.innerHTML = state.lanes.map((l) => laneIconSvg(l.kind || 'straight', !!l.active)).join('');
+    }
+
+    // 앱 모드에서는 PC 미리보기용 자동 주행 데모가 실차 BLE 값을 덮어쓰지 않도록 끕니다.
+    if (APP_MODE) { state.autoDrive = false; }
+
+    // 눈금 생성
+    (function buildTicks() {
+      const g = $('gaugeTicks');
+      const cx = 124, cy = 124, rOuter = 116;
+      const angles = [-155, -135, -115, -45, -25, 25, 45, 115, 135, 155];
+      angles.forEach((deg) => {
+        const rad = (deg * Math.PI) / 180;
+        const x1 = cx + Math.cos(rad) * rOuter;
+        const y1 = cy + Math.sin(rad) * rOuter;
+        const x2 = cx + Math.cos(rad) * (rOuter - 8);
+        const y2 = cy + Math.sin(rad) * (rOuter - 8);
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', x1.toFixed(1));
+        line.setAttribute('y1', y1.toFixed(1));
+        line.setAttribute('x2', x2.toFixed(1));
+        line.setAttribute('y2', y2.toFixed(1));
+        line.setAttribute('stroke', 'rgba(255,255,255,0.22)');
+        line.setAttribute('stroke-width', '1.6');
+        g.appendChild(line);
+      });
+    })();
+
+    // 극좌표 -> SVG 호 경로
+    function arcPath(cx, cy, r, startDeg, endDeg) {
+      if (Math.abs(endDeg - startDeg) < 0.3) return '';
+      const rad1 = (startDeg * Math.PI) / 180;
+      const rad2 = (endDeg * Math.PI) / 180;
+      const x1 = cx + Math.cos(rad1) * r;
+      const y1 = cy + Math.sin(rad1) * r;
+      const x2 = cx + Math.cos(rad2) * r;
+      const y2 = cy + Math.sin(rad2) * r;
+      const sweep = endDeg > startDeg ? 1 : 0;
+      const large = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
+      return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} ${sweep} ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+    }
+
+    function updateClock() {
+      const now = new Date();
+      let h = now.getHours();
+      const m = String(now.getMinutes()).padStart(2, '0');
+      const ampm = h >= 12 ? '오후' : '오전';
+      h = h % 12 || 12;
+      $('uiClock').textContent = `${ampm} ${h}:${m}`;
+    }
+
+    function render() {
+      const hasBat = state.batteryPct != null && state.batteryPct >= 0;
+      const batPct = hasBat ? state.batteryPct : 0;
+      const hasRange = state.rangeKm != null && state.rangeKm >= 0;
+      const rangeKm = hasRange ? Math.round(state.rangeKm) : Math.round(batPct * 4.56);
+
+      $('uiSpeed').textContent = Math.round(state.speed);
+      $('uiOutTemp').textContent = state.outsideTempC == null ? '--°C' : `${Math.round(state.outsideTempC)}°C`;
+      $('uiInTemp').textContent = state.insideTempC == null ? '--°' : `${Math.round(state.insideTempC)}°`;
+
+      // 배터리
+      $('uiBatPct').textContent = hasBat ? `${Math.round(batPct)}%` : '--%';
+      $('uiRange').textContent = hasRange ? `${rangeKm} km` : '-- km';
+      const fill = $('uiBatFill');
+      fill.style.width = `${Math.max(0, Math.min(100, batPct))}%`;
+      fill.style.background =
+        batPct <= 15 ? '#ef4444' :
+        batPct <= 30 ? '#f59e0b' : '#22c55e';
+      if (isPortraitMode) {
+        $('pBatText').textContent = `${hasBat ? `${Math.round(batPct)}%` : '--%'} · ${hasRange ? `${rangeKm}km` : '--km'}`;
+      }
+
+      // POWER / REGEN 호 (우측 25° -> -25°, 좌측 155° -> 205°)
+      const p = state.powerKw;
+      if (p > 0) {
+        const ratio = Math.min(1, p / 160);
+        $('powerArc').setAttribute('d', arcPath(124, 124, 113, 25, 25 - ratio * 50));
+        $('regenArc').setAttribute('d', '');
+        $('lblPower').classList.add('active');
+        $('lblRegen').classList.remove('active');
+      } else if (p < 0) {
+        const ratio = Math.min(1, Math.abs(p) / 70);
+        $('regenArc').setAttribute('d', arcPath(124, 124, 113, 155, 155 + ratio * 50));
+        $('powerArc').setAttribute('d', '');
+        $('lblRegen').classList.add('active');
+        $('lblPower').classList.remove('active');
+      } else {
+        $('powerArc').setAttribute('d', '');
+        $('regenArc').setAttribute('d', '');
+        $('lblPower').classList.remove('active');
+        $('lblRegen').classList.remove('active');
+      }
+
+      // 기어
+      document.querySelectorAll('.gear-item').forEach((el) => {
+        const g = el.dataset.gear;
+        el.classList.toggle('active', g === state.gear);
+        el.classList.toggle('park', g === 'P');
+        el.classList.toggle('rev', g === 'R');
+      });
+      document.querySelectorAll('#gearControls .seg-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.g === state.gear);
+      });
+
+      // TBT / 차선
+      $('uiTbtCard').style.display = state.tbtVisible ? '' : 'none';
+      $('uiLaneWrap').style.display = state.laneVisible ? '' : 'none';
+      $('uiTbtDist').textContent = Math.max(0, Math.round(state.tbtDist));
+      $('uiTbtRoad').textContent = state.tbtRoad;
+      $('uiLaneDist').textContent = `${Math.max(0, Math.round(state.laneDist))}m`;
+
+      // BLE 상태
+      const blePill = $('uiBlePill');
+      blePill.className = 'ble-pill' + (state.bleState === 'demo' ? ' demo' : state.bleState === 'offline' ? ' offline' : '');
+      $('uiBleText').textContent = state.bleState === 'demo' ? 'DEMO' : state.bleState === 'offline' ? 'OFF' : 'BLE';
+
+      // 도어 알림
+      $('doorAlert').classList.toggle('show', state.doorOpen);
+
+      // 한국식 전비 · TPMS 경고 · 재생 음악 한 줄
+      const hasEff = state.efficiencyKmPerKwh != null && state.efficiencyKmPerKwh > 0;
+      $('uiEff').textContent = hasEff ? Number(state.efficiencyKmPerKwh).toFixed(1) : '--';
+      $('inEff').value = hasEff ? Number(state.efficiencyKmPerKwh).toFixed(1) : 6.2;
+      $('valEff').textContent = hasEff ? `${Number(state.efficiencyKmPerKwh).toFixed(1)} km/kWh` : '-- km/kWh';
+      $('tpmsAlert').classList.toggle('show', state.tpmsAlert);
+      $('tpmsAlert').textContent = state.tpmsText;
+      $('togTpms').classList.toggle('active', state.tpmsAlert);
+      $('btnTpmsTop').classList.toggle('active', state.tpmsAlert);
+      $('btnTpmsTop').textContent = `공기압 경고: ${state.tpmsAlert ? 'ON' : 'OFF'}`;
+      $('musicBar').classList.toggle('hidden', !state.showMusic);
+      $('uiMusicTitle').textContent = state.musicTitle;
+      $('uiMusicArtist').textContent = state.musicArtist;
+      $('togMusic').classList.toggle('active', state.showMusic);
+      $('btnMusicTop').classList.toggle('active', state.showMusic);
+      $('btnMusicTop').textContent = `노래: ${state.showMusic ? 'ON' : 'OFF'}`;
+
+      // 과속단속 규정속도 + 과속 경고
+      const isOver = state.overspeedAlert && state.showCam && Math.round(state.speed) > state.speedLimit;
+      $('btnOverspeedTop').classList.toggle('active', state.overspeedAlert);
+      $('btnOverspeedTop').textContent = `과속 경고: ${state.overspeedAlert ? 'ON' : 'OFF'}`;
+      $('speedCamRow').classList.toggle('hidden', !state.showCam);
+      $('speedCamRow').classList.toggle('overspeed', isOver);
+      $('uiLimitSign').textContent = state.speedLimit;
+      $('uiLimitSign').classList.toggle('overspeed', isOver);
+      $('uiSpeed').classList.toggle('overspeed', isOver);
+      $('uiCamType').textContent = state.camType;
+      $('uiCamDist').textContent = `${Math.max(0, Math.round(state.camDist))}m`;
+      $('inLimit').value = state.speedLimit;
+      $('valLimit').textContent = `${state.speedLimit} km/h`;
+      $('togCam').classList.toggle('active', state.showCam);
+      $('btnCamTop').classList.toggle('active', state.showCam);
+      $('btnCamTop').textContent = `단속: ${state.showCam ? 'ON' : 'OFF'}`;
+
+      // 슬라이더/텍스트 동기화
+      $('inSpeed').value = Math.round(state.speed);
+      $('valSpeed').textContent = `${Math.round(state.speed)} km/h`;
+      $('inPower').value = Math.round(state.powerKw);
+      $('valPower').textContent = `${p > 0 ? '+' : ''}${Math.round(p)} kW`;
+      $('inBattery').value = Math.round(state.batteryPct);
+      $('valBattery').textContent = `${Math.round(state.batteryPct)}% (${rangeKm} km)`;
+      $('inOutTemp').value = Math.round(state.outsideTempC);
+      $('valOutTemp').textContent = `${Math.round(state.outsideTempC)}°C`;
+
+      $('togDoor').classList.toggle('active', state.doorOpen);
+    }
+
+    // 자동 주행 데모
+    let demoT = 0;
+    setInterval(() => {
+      if (!state.autoDrive || state.gear !== 'D') return;
+      demoT += 0.08;
+      const spd = 62 + Math.sin(demoT * 0.65) * 34 + Math.cos(demoT * 0.25) * 12;
+      const dSpd = Math.cos(demoT * 0.65) * 22 - Math.sin(demoT * 0.25) * 3;
+      state.speed = Math.max(0, Math.min(130, spd));
+      state.powerKw = dSpd >= 0 ? Math.min(145, dSpd * 3.8 + 12) : Math.max(-65, dSpd * 2.4);
+      state.tbtDist = state.tbtDist > 30 ? state.tbtDist - state.speed * 0.025 : 480;
+      state.laneDist = state.laneDist > 50 ? state.laneDist - state.speed * 0.02 : 600;
+      render();
+    }, 100);
+
+    // 화면 크기 자동 맞춤 (작은 PC 창에서도 잘리지 않게)
+    function fitStage() {
+      if (document.body.classList.contains('app-mode')) {
+        $('iphoneStage').style.transform = '';
+        return;
+      }
+      const availW = window.innerWidth - 36;
+      const scale = Math.min(1, availW / 964);
+      const wrap = $('stageWrap');
+      $('iphoneStage').style.transform = `scale(${scale})`;
+      wrap.style.height = `${Math.round(460 * scale)}px`;
+    }
+    window.addEventListener('resize', fitStage);
+
+    // 이벤트 연결
+    function stopDemo() {
+      state.autoDrive = false;
+      $('btnAutoDrive').classList.remove('active');
+      $('btnAutoDrive').textContent = '▶ 자동 주행 데모';
+    }
+
+    $('btnAutoDrive').addEventListener('click', () => {
+      state.autoDrive = !state.autoDrive;
+      $('btnAutoDrive').classList.toggle('active', state.autoDrive);
+      $('btnAutoDrive').textContent = state.autoDrive ? '⏸ 자동 주행 중' : '▶ 자동 주행 데모';
+    });
+    $('btnAutoDrive').textContent = '⏸ 자동 주행 중';
+
+    // 마우스 십자선 + 픽셀 좌표 (932×430 논리 픽셀 기준, 창 축소 scale 자동 보정)
+    let rulerEnabled = true;
+    const screenEl = $('screen');
+    const rulerOverlay = $('rulerOverlay');
+    const rulerLineX = $('rulerLineX');
+    const rulerLineY = $('rulerLineY');
+    const rulerDot = $('rulerDot');
+    const rulerBadge = $('rulerBadge');
+
+    function applyScreenClasses() {
+      const cls = ['screen', `island-${state.islandSide}`];
+      if (rulerEnabled) cls.push('ruler-active');
+      if (state.hudMode === 'flip-y') cls.push('hud-on', 'hud-flip-y');
+      if (state.hudMode === 'flip-x') cls.push('hud-on', 'hud-flip-x');
+      screenEl.className = cls.join(' ');
+
+      const labelMap = {
+        off: 'HUD: OFF',
+        'flip-y': 'HUD: 상하 반전',
+        'flip-x': 'HUD: 좌우 반전'
+      };
+      $('btnHudMode').textContent = labelMap[state.hudMode];
+      $('btnHudMode').classList.toggle('active', state.hudMode !== 'off');
+    }
+
+    $('btnHudMode').addEventListener('click', () => {
+      const order = ['off', 'flip-y', 'flip-x'];
+      state.hudMode = order[(order.indexOf(state.hudMode) + 1) % order.length];
+      applyScreenClasses();
+      bridgeSend('hudMode', { mode: state.hudMode });
+    });
+
+    $('drawerHudFlipY').addEventListener('click', () => {
+      state.hudMode = state.hudMode === 'flip-y' ? 'off' : 'flip-y';
+      applyScreenClasses();
+      bridgeSend('hudMode', { mode: state.hudMode });
+      $('settingsDrawer').classList.remove('open');
+    });
+
+    $('drawerHudFlipX').addEventListener('click', () => {
+      state.hudMode = state.hudMode === 'flip-x' ? 'off' : 'flip-x';
+      applyScreenClasses();
+      bridgeSend('hudMode', { mode: state.hudMode });
+      $('settingsDrawer').classList.remove('open');
+    });
+
+    $('btnRuler').addEventListener('click', () => {
+      rulerEnabled = !rulerEnabled;
+      $('btnRuler').classList.toggle('active', rulerEnabled);
+      $('btnRuler').textContent = `┼ 좌표 눈금자: ${rulerEnabled ? 'ON' : 'OFF'}`;
+      applyScreenClasses();
+      if (!rulerEnabled) rulerOverlay.classList.remove('visible');
+    });
+
+    screenEl.addEventListener('mousemove', (e) => {
+      if (!rulerEnabled || document.body.classList.contains('app-mode')) {
+        rulerOverlay.classList.remove('visible');
+        return;
+      }
+      const rect = screenEl.getBoundingClientRect();
+      const x = Math.max(0, Math.min(932, Math.round(((e.clientX - rect.left) / rect.width) * 932)));
+      const y = Math.max(0, Math.min(430, Math.round(((e.clientY - rect.top) / rect.height) * 430)));
+
+      rulerOverlay.classList.add('visible');
+      rulerLineX.style.top = `${y}px`;
+      rulerLineY.style.left = `${x}px`;
+      rulerDot.style.left = `${x}px`;
+      rulerDot.style.top = `${y}px`;
+
+      // 화면 가장자리에서 숫자 라벨이 잘리지 않게 자동 반전 (2배 크기 기준)
+      const offsetX = x > 620 ? -290 : 16;
+      const offsetY = y > 365 ? -58 : 16;
+      rulerBadge.style.left = `${Math.max(6, Math.min(926 - 270, x + offsetX))}px`;
+      rulerBadge.style.top = `${Math.max(6, Math.min(424 - 46, y + offsetY))}px`;
+      rulerBadge.innerHTML = `<span>X</span> ${x} <span>· Y</span> ${y} <span>px</span>`;
+    });
+
+    screenEl.addEventListener('mouseleave', () => {
+      rulerOverlay.classList.remove('visible');
+    });
+
+    $('btnIslandSide').addEventListener('click', () => {
+      state.islandSide = state.islandSide === 'left' ? 'right' : 'left';
+      applyScreenClasses();
+      $('btnIslandSide').textContent = `아일랜드: ${state.islandSide === 'left' ? '좌측' : '우측'}`;
+    });
+
+    $('btnMapTheme').addEventListener('click', () => {
+      state.lightMap = !state.lightMap;
+      $('mapLayer').classList.toggle('light-map', state.lightMap);
+      $('btnMapTheme').textContent = `지도: ${state.lightMap ? '주간' : '야간'}`;
+    });
+
+    $('btnAppMode').addEventListener('click', () => {
+      const isApp = document.body.classList.toggle('app-mode');
+      $('btnAppMode').classList.toggle('active', isApp);
+      fitStage();
+    });
+
+    $('inSpeed').addEventListener('input', (e) => { stopDemo(); state.speed = Number(e.target.value); render(); });
+    $('inPower').addEventListener('input', (e) => { stopDemo(); state.powerKw = Number(e.target.value); render(); });
+    $('inBattery').addEventListener('input', (e) => { state.batteryPct = Number(e.target.value); render(); });
+    $('inOutTemp').addEventListener('input', (e) => { state.outsideTempC = Number(e.target.value); render(); });
+    $('inLimit').addEventListener('input', (e) => { state.speedLimit = Number(e.target.value); render(); });
+    $('inEff').addEventListener('input', (e) => { state.efficiencyKmPerKwh = Number(e.target.value); render(); });
+    $('togTpms').addEventListener('click', () => { state.tpmsAlert = !state.tpmsAlert; render(); });
+    $('btnTpmsTop').addEventListener('click', () => { state.tpmsAlert = !state.tpmsAlert; render(); });
+    $('togMusic').addEventListener('click', () => { state.showMusic = !state.showMusic; render(); });
+    $('btnMusicTop').addEventListener('click', () => { state.showMusic = !state.showMusic; render(); });
+    $('togCam').addEventListener('click', () => { state.showCam = !state.showCam; render(); });
+    $('btnOverspeedTop').addEventListener('click', () => { state.overspeedAlert = !state.overspeedAlert; render(); });
+    $('btnCamTop').addEventListener('click', () => { state.showCam = !state.showCam; render(); });
+
+    document.querySelectorAll('#gearControls .seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.gear = btn.dataset.g;
+        if (state.gear === 'P' || state.gear === 'N') {
+          stopDemo();
+          state.speed = 0;
+          state.powerKw = 0;
+        }
+        render();
+      });
+    });
+
+    $('togBleOk').addEventListener('click', () => {
+      state.bleState = 'connected';
+      $('togBleOk').classList.add('active');
+      $('togBleDemo').classList.remove('active');
+      render();
+    });
+    $('togBleDemo').addEventListener('click', () => {
+      state.bleState = 'demo';
+      $('togBleDemo').classList.add('active');
+      $('togBleOk').classList.remove('active');
+      render();
+    });
+    $('togDoor').addEventListener('click', () => {
+      state.doorOpen = !state.doorOpen;
+      render();
+    });
+
+    $('btnOpenSettings').addEventListener('click', () => {
+      // 앱 모드에서는 SwiftUI 설정(페어링·VIN·카카오 키·차량 제어·로그)을 엽니다.
+      if (APP_MODE) { bridgeSend('openSettings'); return; }
+      $('settingsDrawer').classList.add('open');
+    });
+    $('btnCloseSettings').addEventListener('click', () => $('settingsDrawer').classList.remove('open'));
+    $('settingsDrawer').addEventListener('click', (e) => {
+      if (e.target === $('settingsDrawer')) $('settingsDrawer').classList.remove('open');
+    });
+
+    // 앱 모드: 설정 드로어·세로 화면의 버튼을 네이티브(설정·길안내·차량 제어)로 연결합니다.
+    $('btnOpenNativeSettings').addEventListener('click', () => {
+      $('settingsDrawer').classList.remove('open');
+      if (APP_MODE) bridgeSend('openSettings');
+    });
+    $('btnStopNavDrawer').addEventListener('click', () => {
+      $('settingsDrawer').classList.remove('open');
+      navActive = false;
+      activeNavName = '';
+      updateActiveNavBanner();
+      bridgeSend('stopNavigation');
+    });
+    [['btnCtlLock', 'lock'], ['btnCtlTrunk', 'trunk'], ['btnCtlFrunk', 'frunk'], ['btnCtlClimate', 'climate'],
+     ['pCtlLock', 'lock'], ['pCtlTrunk', 'trunk'], ['pCtlFrunk', 'frunk'], ['pCtlClimate', 'climate']].forEach(([id, action]) => {
+      const el = $(id);
+      if (el) el.addEventListener('click', () => { if (APP_MODE) bridgeSend('vehicleControl', { action }); });
+    });
+
+    // ---------- 카카오내비 스타일 목적지 검색 (즐겨찾기 + 최근 목적지 + 카테고리 + 자동완성) ----------
+    const SAMPLE_PLACES = [
+      { id: 'sc-yeouido', name: '테슬라 수퍼차저 여의도 IFC', sub: '서울 영등포구 국제금융로 10', cat: '수퍼차저', dist: '7.4 km', road: '여의대로' },
+      { id: 'sc-gwangmyeong', name: '테슬라 수퍼차저 광명', sub: '경기 광명시 일직로 17', cat: '수퍼차저', dist: '8.1 km', road: '서부간선도로' },
+      { id: 'sc-incheon', name: '테슬라 수퍼차저 영종도 파라다이스시티', sub: '인천 중구 영종해안남로321번길 186', cat: '수퍼차저', dist: '44.2 km', road: '인천국제공항고속도로' },
+      { id: 'ev-guro', name: '구로구청 아이파킹 EV 충전소', sub: '서울 구로구 가마산로 245', cat: 'EV충전', dist: '2.1 km', road: '가마산로' },
+      { id: 'ev-bucheon', name: '스타필드시티 부천 EV 충전소', sub: '경기 부천시 옥길로 1', cat: 'EV충전', dist: '6.8 km', road: '경인로' },
+      { id: 'park-jamwon', name: '잠원6주차장 (한강공원)', sub: '서울 서초구 잠원동 121', cat: '주차장', dist: '16.4 km', road: '올림픽대로' },
+      { id: 'park-asan', name: '서울아산병원 동관·서관 주차장', sub: '서울 송파구 올림픽로43길 88', cat: '주차장', dist: '25.3 km', road: '올림픽대로' },
+      { id: 'cafe-wave', name: '스타벅스 서울웨이브아트센터점', sub: '서울 서초구 잠원로 145-35', cat: '카페', dist: '16.4 km', road: '잠원로' },
+      { id: 'cafe-sbux-guro', name: '스타벅스 구로디지털단지점', sub: '서울 구로구 디지털로32길 72', cat: '카페', dist: '2.8 km', road: '디지털로' },
+      { id: 'cafe-sbux-yang', name: '스타벅스 더양평DT점', sub: '경기 양평군 양근로 76', cat: '카페', dist: '56.0 km', road: '양근로' },
+      { id: 'cafe-twosome', name: '투썸플레이스 광명밤일점', sub: '경기 광명시 밤일로 30', cat: '카페', dist: '6.9 km', road: '범안로' },
+      { id: 'cafe-twosome-pd', name: '투썸플레이스 팔당점', sub: '경기 남양주시 와부읍 경강로 926번길', cat: '카페', dist: '40.7 km', road: '경강로' },
+      { id: 'mart-bucheon', name: '트레이더스 부천점', sub: '경기 부천시 옥길로 1', cat: '마트', dist: '6.8 km', road: '옥길로' },
+      { id: 'mart-magok', name: '트레이더스 마곡점', sub: '서울 강서구 공항대로 165', cat: '마트', dist: '10.9 km', road: '공항대로' },
+      { id: 'mart-gunpo', name: '트레이더스 군포점', sub: '경기 군포시 삼성로 74', cat: '마트', dist: '27.0 km', road: '삼성로' },
+      { id: 'asan', name: '서울아산병원', sub: '서울 송파구 올림픽로43길 88', cat: '기타', dist: '25.3 km', road: '올림픽대로' },
+      { id: 'bethel', name: '순복음벧엘수양관', sub: '강원 원주시 (예시)', cat: '기타', dist: '165.0 km', road: '광주원주고속도로' }
+    ];
+
+    const DEFAULT_FAVS = [
+      { id: 'home', name: '🏠 우리집', sub: '구로구 (예시)', cat: '즐겨찾기', dist: '-', road: '가마산로' },
+      { id: 'fav-wave', name: '스타벅스 서울웨이브아트센터점', sub: '서울 서초구 잠원로 145-35', cat: '카페', dist: '16.4 km', road: '잠원로' }
+    ];
+
+    const DEFAULT_RECENTS = [
+      { id: 'mart-bucheon', name: '트레이더스 부천점', sub: '경기 부천시 옥길로 1', cat: '마트', dist: '6.8 km', road: '옥길로' },
+      { id: 'park-jamwon', name: '잠원6주차장 (한강공원)', sub: '서울 서초구 잠원동 121', cat: '주차장', dist: '16.4 km', road: '올림픽대로' },
+      { id: 'sc-yeouido', name: '테슬라 수퍼차저 여의도 IFC', sub: '서울 영등포구 국제금융로 10', cat: '수퍼차저', dist: '7.4 km', road: '여의대로' }
+    ];
+
+    function loadJson(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    function saveJson(key, val) {
+      try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+    }
+
+    // 앱 모드에서는 예시 즐겨찾기·최근 목적지(좌표 없음)를 쓰지 않고 실제 검색 결과로만 채웁니다.
+    let favs = loadJson('tc_favs_v1', APP_MODE ? [] : DEFAULT_FAVS);
+    let recents = loadJson('tc_recents_v1', APP_MODE ? [] : DEFAULT_RECENTS);
+    let remotePlaces = null;
+    let searchTimer = null;
+    function placeSource() {
+      return (APP_MODE && remotePlaces !== null) ? remotePlaces : SAMPLE_PLACES;
+    }
+    function requestRemoteSearch(q) {
+      if (!APP_MODE) return;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => bridgeSend('search', { query: q || '' }), 250);
+    }
+    let activeCat = '';
+
+    function isFav(id) {
+      return favs.some((f) => f.id === id);
+    }
+
+    function toggleFav(item) {
+      if (isFav(item.id)) {
+        favs = favs.filter((f) => f.id !== item.id);
+      } else {
+        favs = [item, ...favs];
+      }
+      saveJson('tc_favs_v1', favs);
+      renderSearchLists();
+    }
+
+    function selectDestination(item) {
+      // 최근 목적지 맨 위로 저장
+      recents = [item, ...recents.filter((r) => r.id !== item.id)].slice(0, 10);
+      saveJson('tc_recents_v1', recents);
+      if (APP_MODE) {
+        closeSearchModal();
+        startRouteFromItem(item, 'rec');
+        return;
+      }
+      state.tbtRoad = item.road || item.name;
+      state.tbtDist = 320;
+      render();
+      closeSearchModal();
+    }
+
+    // 앱 모드: 선택한 목적지(·경유지)와 경로 옵션을 네이티브 카카오내비로 넘깁니다.
+    function startRouteFromItem(item, routeKey) {
+      navActive = true;
+      activeNavName = item.name || '';
+      state.tbtRoad = item.road || item.name || '';
+      updateActiveNavBanner();
+      requestOrientation(false);
+      bridgeSend('startRoute', {
+        routeKey: routeKey || 'rec',
+        destination: {
+          name: item.name || '',
+          address: item.sub || item.address || '',
+          lat: item.lat != null ? Number(item.lat) : null,
+          lng: item.lng != null ? Number(item.lng) : null
+        },
+        via: item.via ? {
+          name: item.via.name || '',
+          address: item.via.sub || item.via.address || '',
+          lat: item.via.lat != null ? Number(item.via.lat) : null,
+          lng: item.via.lng != null ? Number(item.via.lng) : null
+        } : null
+      });
+    }
+
+    function renderSearchLists() {
+      const q = $('searchInput').value.trim().toLowerCase();
+      $('searchClear').classList.toggle('show', q.length > 0 || !!activeCat);
+
+      // 즐겨찾기
+      const favEl = $('favList');
+      if (favs.length === 0) {
+        favEl.innerHTML = '<div class="empty-msg">별표(☆)를 눌러 즐겨찾기를 추가하세요</div>';
+      } else {
+        favEl.innerHTML = favs.map((f) => `
+          <div class="fav-item" data-id="${f.id}">
+            <div class="dest-main">
+              <div class="dest-name">${f.name}</div>
+              <div class="dest-sub">${f.sub}</div>
+            </div>
+            <button class="mini-icon-btn starred" data-unfav="${f.id}" type="button" title="즐겨찾기 해제">★</button>
+          </div>
+        `).join('');
+        favEl.querySelectorAll('.fav-item').forEach((row) => {
+          row.addEventListener('click', (e) => {
+            if (e.target.dataset.unfav) {
+              e.stopPropagation();
+              const target = favs.find((x) => x.id === e.target.dataset.unfav);
+              if (target) toggleFav(target);
+              return;
+            }
+            const item = favs.find((x) => x.id === row.dataset.id);
+            if (item) selectDestination(item);
+          });
+        });
+      }
+
+      // 오른쪽 목록: 검색어/카테고리 있으면 검색 결과, 없으면 최근 목적지
+      let items;
+      if (q || activeCat) {
+        $('rightListTitle').textContent = activeCat ? `${activeCat} 검색 결과` : '검색 결과';
+        $('btnClearRecent').style.display = 'none';
+        items = placeSource().filter((p) => {
+          const matchCat = !activeCat || p.cat === activeCat;
+          const matchQ = !q || p.name.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q) || p.cat.toLowerCase().includes(q);
+          return matchCat && matchQ;
+        });
+      } else {
+        $('rightListTitle').textContent = '최근 목적지';
+        $('btnClearRecent').style.display = recents.length ? 'inline-block' : 'none';
+        items = recents;
+      }
+
+      const destEl = $('destList');
+      if (items.length === 0) {
+        destEl.innerHTML = `<div class="empty-msg">${(APP_MODE && remotePlaces === null) ? '검색 중…' : '일치하는 목적지가 없습니다'}</div>`;
+        return;
+      }
+      destEl.innerHTML = items.map((d) => `
+        <div class="dest-item" data-id="${d.id}">
+          <div class="dest-main">
+            <div class="dest-name">${d.name}</div>
+            <div class="dest-sub">${d.sub}</div>
+          </div>
+          <span class="dest-dist">${d.dist || ''}</span>
+          <div class="dest-actions">
+            <button class="mini-icon-btn ${isFav(d.id) ? 'starred' : ''}" data-star="${d.id}" type="button" title="즐겨찾기">${isFav(d.id) ? '★' : '☆'}</button>
+            ${(!q && !activeCat) ? `<button class="mini-icon-btn" data-del="${d.id}" type="button" title="삭제">×</button>` : ''}
+          </div>
+        </div>
+      `).join('');
+
+      destEl.querySelectorAll('.dest-item').forEach((row) => {
+        row.addEventListener('click', (e) => {
+          const item = items.find((x) => x.id === row.dataset.id);
+          if (!item) return;
+          if (e.target.dataset.star) {
+            e.stopPropagation();
+            toggleFav(item);
+            return;
+          }
+          if (e.target.dataset.del) {
+            e.stopPropagation();
+            recents = recents.filter((r) => r.id !== e.target.dataset.del);
+            saveJson('tc_recents_v1', recents);
+            renderSearchLists();
+            return;
+          }
+          selectDestination(item);
+        });
+      });
+    }
+
+    function openSearchModal() {
+      $('settingsDrawer').classList.remove('open');
+      $('searchModal').classList.add('open');
+      renderSearchLists();
+      setTimeout(() => $('searchInput').focus(), 60);
+    }
+    function closeSearchModal() {
+      $('searchModal').classList.remove('open');
+    }
+
+    $('btnOpenSearchTop').addEventListener('click', openSearchModal);
+    $('btnOpenSearchMain').addEventListener('click', openSearchModal);
+    $('btnOpenSearchDrawer').addEventListener('click', openSearchModal);
+    $('btnCloseSearch').addEventListener('click', closeSearchModal);
+    $('searchInput').addEventListener('input', () => { renderSearchLists(); requestRemoteSearch($('searchInput').value.trim()); });
+    $('searchClear').addEventListener('click', () => {
+      $('searchInput').value = '';
+      activeCat = '';
+      document.querySelectorAll('#searchChips .cat-chip').forEach((c) => c.classList.remove('active'));
+      remotePlaces = null;
+      requestRemoteSearch('');
+      renderSearchLists();
+      $('searchInput').focus();
+    });
+    $('btnClearRecent').addEventListener('click', () => {
+      recents = [];
+      saveJson('tc_recents_v1', recents);
+      renderSearchLists();
+    });
+    document.querySelectorAll('#searchChips .cat-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const c = chip.dataset.cat;
+        activeCat = activeCat === c ? '' : c;
+        document.querySelectorAll('#searchChips .cat-chip').forEach((el) => {
+          el.classList.toggle('active', el.dataset.cat === activeCat);
+        });
+        requestRemoteSearch(activeCat || $('searchInput').value.trim());
+        renderSearchLists();
+      });
+    });
+
+    // WKWebView(MyNv Swift ↔ JS) 브리지 API
+    window.TeslaCluster = {
+      update(payload = {}) {
+        const p = payload || {};
+        const hudChanged = 'hudMode' in p && p.hudMode !== state.hudMode;
+        if ('navActive' in p) { navActive = !!p.navActive; }
+        if ('navDestName' in p) { activeNavName = p.navDestName || ''; }
+        Object.assign(state, p);
+        render();
+        updateActiveNavBanner();
+        if (hudChanged) applyScreenClasses();
+      },
+      setAppMode(enabled = true) {
+        document.body.classList.toggle('app-mode', !!enabled);
+        fitStage();
+      },
+      setNativeMap(visible) {
+        document.body.classList.toggle('native-map', !!visible);
+      },
+      setHudMode(mode) {
+        if (['off', 'flip-y', 'flip-x'].indexOf(mode) < 0) return;
+        state.hudMode = mode;
+        applyScreenClasses();
+      },
+      setSearchResults(places) {
+        remotePlaces = Array.isArray(places) ? places.map((p, i) => ({
+          id: String(p.id || ('r-' + i)),
+          name: p.name || '',
+          sub: p.sub || p.address || '',
+          cat: p.cat || '',
+          dist: p.dist || '',
+          road: p.road || p.name || '',
+          lat: p.lat != null ? Number(p.lat) : null,
+          lng: p.lng != null ? Number(p.lng) : null
+        })) : [];
+        renderSearchLists();
+        renderPortraitLists();
+      },
+      setLanes(lanes) {
+        state.lanes = Array.isArray(lanes) ? lanes : null;
+        renderLanes();
+      },
+      openRoutePreview(dest) {
+        if (!dest) return;
+        const item = {
+          id: 'dl-' + Date.now(),
+          name: dest.name || dest.address || '목적지',
+          sub: dest.address || '',
+          cat: '길안내',
+          dist: dest.dist || '',
+          road: dest.name || '',
+          lat: dest.lat != null ? Number(dest.lat) : null,
+          lng: dest.lng != null ? Number(dest.lng) : null,
+          via: dest.via ? {
+            name: dest.via.name || '',
+            sub: dest.via.address || '',
+            lat: dest.via.lat != null ? Number(dest.via.lat) : null,
+            lng: dest.via.lng != null ? Number(dest.via.lng) : null
+          } : null
+        };
+        requestOrientation(true);
+        openPortraitRoutePreview(item);
+      }
+    };
+
+    let isPortraitMode = false;
+    let navActive = !APP_MODE;
+    let activeNavName = APP_MODE ? '' : '올림픽대로 · 잠원 방면';
+    let selectedDestItem = null;
+    let selectedRouteKey = 'rec';
+    let currentRouteOptions = [];
+    let pickingVia = false;
+    let orientationLockUntil = 0;
+
+    // 세로↔가로 전환 요청: 화면을 먼저 바꾸고 네이티브에 기기 회전을 요청합니다.
+    function requestOrientation(portrait) {
+      orientationLockUntil = Date.now() + 1600;
+      setOrientationMode(!!portrait);
+      bridgeSend('orientation', { portrait: !!portrait });
+    }
+
+    function updateActiveNavBanner() {
+      const show = navActive && !!activeNavName;
+      $('pActiveNavBanner').classList.toggle('show', show);
+      if (show) {
+        $('pAnbDest').textContent = activeNavName;
+        $('pAnbDist').textContent = `${Math.max(0, Math.round(state.tbtDist))}m 앞`;
+      }
+    }
+
+    $('pAnbResume').addEventListener('click', () => requestOrientation(false));
+    $('pAnbStop').addEventListener('click', () => {
+      navActive = false;
+      activeNavName = '';
+      updateActiveNavBanner();
+      bridgeSend('stopNavigation');
+    });
+
+    function fmtDur(min) {
+      if (min < 60) return `${min}분`;
+      const h = Math.floor(min / 60);
+      const m = min % 60;
+      return m ? `${h}시간 ${m}분` : `${h}시간`;
+    }
+
+    function showPortraitStep(step) {
+      $('pSearchView').classList.toggle('active', step === 'search');
+      $('pRouteView').classList.toggle('active', step === 'route');
+    }
+
+    function openPortraitRoutePreview(item) {
+      selectedDestItem = item;
+      pickingVia = false;
+      $('pSearchInput').placeholder = '목적지, 도로명, 충전소 검색';
+      $('pRouteDestName').textContent = item.via ? `${item.name} · 경유 ${item.via.name}` : item.name;
+      const baseKm = parseFloat(item.dist) || 16.4;
+      const recMin = Math.max(12, Math.round(baseKm * 1.95));
+      const fastMin = Math.max(10, Math.round(recMin * 0.92));
+      const diffMin = Math.max(1, recMin - fastMin);
+      const wideMin = Math.max(11, Math.round(recMin * 0.96));
+      const freeMin = Math.max(14, Math.round(recMin * 1.18));
+
+      currentRouteOptions = [
+        { key: 'rec', label: '내비추천', ai: true, km: `${baseKm.toFixed(1)}km`, toll: '1,000원', time: fmtDur(recMin), sub: '실시간 최적 경로' },
+        { key: 'fast', label: `${diffMin}분 빠른`, ai: false, km: `${(baseKm * 1.02).toFixed(1)}km`, toll: '1,800원', time: fmtDur(fastMin), sub: '' },
+        { key: 'wide', label: '큰길 우선', ai: false, km: `${(baseKm * 1.04).toFixed(1)}km`, toll: '1,200원', time: fmtDur(wideMin), sub: '' },
+        { key: 'free', label: '무료도로', ai: false, km: `${(baseKm * 1.03).toFixed(1)}km`, toll: '무료', time: fmtDur(freeMin), sub: '' },
+        { key: 'hw', label: '고속도로 우선', ai: false, km: `${(baseKm * 1.05).toFixed(1)}km`, toll: '1,500원', time: fmtDur(wideMin), sub: '' }
+      ];
+
+      renderPortraitRouteCards();
+      selectRouteOption('rec');
+      showPortraitStep('route');
+    }
+
+    function renderPortraitRouteCards() {
+      const wrap = $('pRouteCards');
+      wrap.innerHTML = currentRouteOptions.map((r) => `
+        <div class="p-rcard ${r.key === selectedRouteKey ? 'selected' : ''}" data-route="${r.key}">
+          <div class="p-rcard-info">
+            <div class="p-rcard-top">
+              ${r.ai ? '<span class="p-ai-badge">AI</span>' : ''}
+              <span class="p-rcard-tag">${r.label}</span>
+              <span>${r.km} | ${r.toll}</span>
+            </div>
+            <div class="p-rcard-bot">
+              <span class="p-rcard-time">${r.time}</span>
+              ${r.sub ? `<span class="p-rcard-sub">${r.sub}</span>` : ''}
+            </div>
+          </div>
+          <button class="p-go-btn" data-go="${r.key}" type="button" title="길안내 시작">↱</button>
+        </div>
+      `).join('');
+
+      wrap.querySelectorAll('.p-rcard').forEach((card) => {
+        card.addEventListener('click', (e) => {
+          if (e.target.dataset.go) {
+            e.stopPropagation();
+            selectRouteOption(e.target.dataset.go);
+            if (selectedDestItem) {
+              if (APP_MODE) {
+                startRouteFromItem(selectedDestItem, e.target.dataset.go);
+                return;
+              }
+              navActive = true;
+              activeNavName = selectedDestItem.name;
+              selectDestination(selectedDestItem);
+            }
+            setOrientationMode(false);
+            return;
+          }
+          selectRouteOption(card.dataset.route);
+        });
+      });
+    }
+
+    function selectRouteOption(key) {
+      selectedRouteKey = key;
+      document.querySelectorAll('.p-route-line').forEach((el) => {
+        const isSel = el.dataset.route === key;
+        el.classList.toggle('selected', isSel);
+        if (isSel && el.parentNode) el.parentNode.appendChild(el);
+      });
+      document.querySelectorAll('#pRouteCards .p-rcard').forEach((el) => {
+        el.classList.toggle('selected', el.dataset.route === key);
+      });
+      const picked = currentRouteOptions.find((r) => r.key === key);
+      const rec = currentRouteOptions.find((r) => r.key === 'rec');
+      if (picked) {
+        $('pCalloutTag').textContent = picked.label;
+        $('pCalloutTime').textContent = picked.time;
+      }
+      if (rec) {
+        $('pCalloutRecTime').textContent = rec.time;
+        $('pCalloutRec').style.display = key === 'rec' ? 'none' : 'block';
+      }
+    }
+
+    // 바텀시트 손잡이: 탭 또는 상하 드래그로 5개 목록 슬라이딩
+    const pRouteScreen = document.querySelector('.p-route-screen');
+    const pSheetGrab = $('pSheetGrab');
+    let sheetDragStartY = null;
+    pSheetGrab.addEventListener('pointerdown', (e) => {
+      sheetDragStartY = e.clientY;
+      pSheetGrab.setPointerCapture(e.pointerId);
+    });
+    pSheetGrab.addEventListener('pointerup', (e) => {
+      if (sheetDragStartY === null) return;
+      const dy = e.clientY - sheetDragStartY;
+      sheetDragStartY = null;
+      if (dy > 24) {
+        pRouteScreen.classList.add('sheet-down');
+      } else if (dy < -24) {
+        pRouteScreen.classList.remove('sheet-down');
+      } else {
+        pRouteScreen.classList.toggle('sheet-down');
+      }
+    });
+
+    document.querySelectorAll('.p-route-line').forEach((el) => {
+      el.addEventListener('click', () => selectRouteOption(el.dataset.route));
+    });
+    $('btnRouteBack').addEventListener('click', () => showPortraitStep('search'));
+
+    // 경유지 추가(+): 세로 검색 화면에서 장소를 고르면 현재 목적지의 경유지로 붙입니다.
+    $('pPlusBtn').addEventListener('click', () => {
+      if (!selectedDestItem) return;
+      pickingVia = true;
+      $('pSearchInput').value = '';
+      $('pSearchInput').placeholder = '경유지 검색';
+      showPortraitStep('search');
+      requestRemoteSearch('');
+      renderPortraitLists();
+      setTimeout(() => $('pSearchInput').focus(), 80);
+    });
+
+    function handlePortraitPick(item) {
+      if (pickingVia && selectedDestItem && item !== selectedDestItem) {
+        selectedDestItem.via = item;
+        pickingVia = false;
+        $('pSearchInput').placeholder = '목적지, 도로명, 충전소 검색';
+        openPortraitRoutePreview(selectedDestItem);
+        return;
+      }
+      openPortraitRoutePreview(item);
+    }
+
+    function setOrientationMode(portrait) {
+      isPortraitMode = !!portrait;
+      document.body.classList.toggle('mode-portrait', isPortraitMode);
+      $('btnOrientation').classList.toggle('active', isPortraitMode);
+      $('btnOrientation').textContent = isPortraitMode ? '🚗 가로(주행) 보기' : '📱 세로(검색) 보기';
+      if (isPortraitMode) {
+        const hasBat = state.batteryPct != null && state.batteryPct >= 0;
+        const hasRange = state.rangeKm != null && state.rangeKm >= 0;
+        $('pBatText').textContent = `${hasBat ? `${Math.round(state.batteryPct)}%` : '--%'} · ${hasRange ? `${Math.round(state.rangeKm)}km` : '--km'}`;
+        updateActiveNavBanner();
+        showPortraitStep('search');
+        renderPortraitLists();
+      } else {
+        fitStage();
+      }
+    }
+
+    $('btnOrientation').addEventListener('click', () => {
+      if (APP_MODE) { requestOrientation(!isPortraitMode); return; }
+      setOrientationMode(!isPortraitMode);
+    });
+    $('btnToLandscape').addEventListener('click', () => {
+      if (APP_MODE) { requestOrientation(false); return; }
+      setOrientationMode(false);
+    });
+
+    function renderPortraitLists() {
+      const q = $('pSearchInput').value.trim().toLowerCase();
+      $('pSearchClear').classList.toggle('show', q.length > 0 || !!activeCat);
+
+      const favEl = $('pFavList');
+      if (favs.length === 0) {
+        favEl.innerHTML = '<div class="empty-msg">별표(☆)를 눌러 즐겨찾기를 추가하세요</div>';
+      } else {
+        favEl.innerHTML = favs.map((f) => `
+          <div class="fav-item" data-id="${f.id}">
+            <div class="dest-main">
+              <div class="dest-name">${f.name}</div>
+              <div class="dest-sub">${f.sub}</div>
+            </div>
+            <button class="mini-icon-btn starred" data-unfav="${f.id}" type="button" title="즐겨찾기 해제">★</button>
+          </div>
+        `).join('');
+        favEl.querySelectorAll('.fav-item').forEach((row) => {
+          row.addEventListener('click', (e) => {
+            if (e.target.dataset.unfav) {
+              e.stopPropagation();
+              const target = favs.find((x) => x.id === e.target.dataset.unfav);
+              if (target) { toggleFav(target); renderPortraitLists(); }
+              return;
+            }
+            const item = favs.find((x) => x.id === row.dataset.id);
+            if (item) handlePortraitPick(item);
+          });
+        });
+      }
+
+      let items;
+      if (q || activeCat) {
+        $('pRightListTitle').textContent = activeCat ? `${activeCat} 검색 결과` : '검색 결과';
+        $('pBtnClearRecent').style.display = 'none';
+        items = placeSource().filter((p) => {
+          const matchCat = !activeCat || p.cat === activeCat;
+          const matchQ = !q || p.name.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q) || p.cat.toLowerCase().includes(q);
+          return matchCat && matchQ;
+        });
+      } else {
+        $('pRightListTitle').textContent = '최근 목적지';
+        $('pBtnClearRecent').style.display = recents.length ? 'inline-block' : 'none';
+        items = recents;
+      }
+
+      const destEl = $('pDestList');
+      if (items.length === 0) {
+        destEl.innerHTML = `<div class="empty-msg">${(APP_MODE && remotePlaces === null) ? '검색 중…' : '일치하는 목적지가 없습니다'}</div>`;
+        return;
+      }
+      destEl.innerHTML = items.map((d) => `
+        <div class="dest-item" data-id="${d.id}">
+          <div class="dest-main">
+            <div class="dest-name">${d.name}</div>
+            <div class="dest-sub">${d.sub}</div>
+          </div>
+          <span class="dest-dist">${d.dist || ''}</span>
+          <div class="dest-actions">
+            <button class="mini-icon-btn ${isFav(d.id) ? 'starred' : ''}" data-star="${d.id}" type="button" title="즐겨찾기">${isFav(d.id) ? '★' : '☆'}</button>
+            ${(!q && !activeCat) ? `<button class="mini-icon-btn" data-del="${d.id}" type="button" title="삭제">×</button>` : ''}
+          </div>
+        </div>
+      `).join('');
+      destEl.querySelectorAll('.dest-item').forEach((row) => {
+        row.addEventListener('click', (e) => {
+          const item = items.find((x) => x.id === row.dataset.id);
+          if (!item) return;
+          if (e.target.dataset.star) {
+            e.stopPropagation();
+            toggleFav(item);
+            renderPortraitLists();
+            return;
+          }
+          if (e.target.dataset.del) {
+            e.stopPropagation();
+            recents = recents.filter((x) => x.id !== item.id);
+            saveJson('tc_recents_v1', recents);
+            renderSearchLists();
+            renderPortraitLists();
+            return;
+          }
+          handlePortraitPick(item);
+        });
+      });
+    }
+
+    $('pSearchInput').addEventListener('input', () => { renderPortraitLists(); requestRemoteSearch($('pSearchInput').value.trim()); });
+    $('pSearchClear').addEventListener('click', () => {
+      $('pSearchInput').value = '';
+      activeCat = '';
+      $('pSearchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.remove('active'));
+      $('searchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.remove('active'));
+      remotePlaces = null;
+      requestRemoteSearch('');
+      renderPortraitLists();
+      renderSearchLists();
+    });
+    $('pBtnClearRecent').addEventListener('click', () => {
+      recents = [];
+      saveJson('tc_recents_v1', recents);
+      renderSearchLists();
+      renderPortraitLists();
+    });
+    $('pSearchChips').querySelectorAll('.cat-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const cat = chip.dataset.cat;
+        activeCat = activeCat === cat ? '' : cat;
+        $('pSearchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.toggle('active', c.dataset.cat === activeCat));
+        $('searchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.toggle('active', c.dataset.cat === activeCat));
+        requestRemoteSearch(activeCat || $('pSearchInput').value.trim());
+        renderPortraitLists();
+        renderSearchLists();
+      });
+    });
+
+    // 앱 모드: 기기를 실제로 돌리면(뷰포트 방향 변화) 세로/가로 모드를 자동으로 맞춥니다.
+    window.addEventListener('resize', () => {
+      if (!APP_MODE) return;
+      if (Date.now() < orientationLockUntil) return;
+      const portraitNow = window.innerHeight > window.innerWidth;
+      if (portraitNow !== isPortraitMode) {
+        setOrientationMode(portraitNow);
+      }
+    });
+
+    window.TeslaCluster.setAppMode(APP_MODE);
+    if (APP_MODE) {
+      setOrientationMode(window.innerHeight > window.innerWidth);
+    }
+
+    updateClock();
+    setInterval(updateClock, 15000);
+    fitStage();
+    render();
+  </script>
+</body>
+</html>

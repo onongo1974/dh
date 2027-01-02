@@ -1,0 +1,696 @@
+import Combine
+import MediaPlayer
+import SwiftUI
+import UIKit
+import WebKit
+
+/// 화면 · HUD 관련 저장 키 (네이티브 설정 ↔ 웹 클러스터가 UserDefaults 로 공유)
+enum ClusterDisplayPrefs {
+    static let hudModeKey = "clusterHudMode"
+}
+
+// MARK: - 방향 전환 (세로 검색 ↔ 가로 주행)
+
+/// WKWebView 안의 세로/가로 전환 버튼이 기기 화면 방향을 실제로 돌리도록 요청합니다.
+/// (Info.plist 의 UISupportedInterfaceOrientations 에 세로·가로가 모두 등록되어 있어야 합니다.)
+@MainActor
+enum OrientationController {
+    static func request(portrait: Bool, onFailure: (() -> Void)? = nil) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
+            onFailure?()
+            return
+        }
+        let masks: [UIInterfaceOrientationMask] = portrait ? [.portrait] : [.landscapeRight, .landscapeLeft]
+        attempt(scene: scene, masks: masks, onFailure: onFailure)
+    }
+
+    private static func attempt(scene: UIWindowScene, masks: [UIInterfaceOrientationMask], onFailure: (() -> Void)?) {
+        guard let mask = masks.first else {
+            onFailure?()
+            return
+        }
+        let remaining = Array(masks.dropFirst())
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
+            print("[MyNv] orientation request failed: \(error.localizedDescription)")
+            Task { @MainActor in
+                attempt(scene: scene, masks: remaining, onFailure: onFailure)
+            }
+        }
+        scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+    }
+}
+
+// MARK: - 딥링크 (teslacluster:// / mynv://)
+
+enum TeslaDeepLink: Equatable {
+    case nav(dest: String, dlat: Double?, dlng: Double?, via: String?, vlat: Double?, vlng: Double?)
+    case addVia(name: String, lat: Double?, lng: Double?)
+
+    /// `teslacluster://nav?dest=...&dlat=...&dlng=...&via=...&vlat=...&vlng=...`
+    /// `teslacluster://addvia?name=...&lat=...&lng=...`
+    /// (`mynv://` 스킴도 동일하게 동작합니다.)
+    static func parse(_ url: URL) -> TeslaDeepLink? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "teslacluster" || scheme == "mynv" else { return nil }
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        let host = (comps.host ?? "").lowercased()
+        let path = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        let action = host.isEmpty ? path : host
+        let items = comps.queryItems ?? []
+
+        func value(_ names: String...) -> String? {
+            for name in names {
+                if let raw = items.first(where: { $0.name.lowercased() == name.lowercased() })?.value {
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+            }
+            return nil
+        }
+        func number(_ names: String...) -> Double? {
+            for name in names {
+                if let text = value(name), let parsed = Double(text), parsed.isFinite { return parsed }
+            }
+            return nil
+        }
+
+        switch action {
+        case "nav":
+            guard let dest = value("dest", "dname", "name") else { return nil }
+            return .nav(dest: dest,
+                        dlat: number("dlat"),
+                        dlng: number("dlng"),
+                        via: value("via", "vname"),
+                        vlat: number("vlat"),
+                        vlng: number("vlng"))
+        case "addvia":
+            guard let name = value("name", "via", "dest") else { return nil }
+            return .addVia(name: name, lat: number("lat", "vlat"), lng: number("lng", "vlng"))
+        default:
+            return nil
+        }
+    }
+}
+
+// MARK: - Swift ↔ WKWebView 브리지
+
+/// cluster.html(MyNv 웹 클러스터)과 Swift(BLE·카카오내비·설정)를 잇는 브리지.
+/// - Swift → JS: `window.TeslaCluster.*` (update / setNativeMap / setLanes / setSearchResults / openRoutePreview ...)
+/// - JS → Swift: `window.webkit.messageHandlers.teslaBridge.postMessage({ type: ... })`
+@MainActor
+final class ClusterWebBridge: NSObject, ObservableObject {
+
+    private weak var webView: WKWebView?
+    private weak var controller: VehicleController?
+    private weak var navi: KakaoNaviManager?
+    private var onOpenSettings: ((Bool) -> Void)?
+
+    private var isWebReady = false
+    private var pendingJS: [String] = []
+    private var pendingDeepURL: URL?
+    private var timer: Timer?
+    private var searchCancellable: AnyCancellable?
+
+    private var lastPayloadJSON = ""
+    private var lastNativeMap: Bool?
+    private var lastLanesJSON = ""
+    private var lastSearchJSON = ""
+
+    private var musicTitle: String?
+    private var musicArtist: String?
+    private var musicTick = 0
+    private var effEMA: Double?
+
+    private struct PendingStart {
+        let name: String
+        let address: String
+        let via: KakaoNaviPlace?
+        let priority: Int
+        let avoidFare: Bool
+    }
+    private var pendingSearchStart: PendingStart?
+
+    // MARK: Lifecycle
+
+    func configure(controller: VehicleController, navi: KakaoNaviManager, onOpenSettings: @escaping (Bool) -> Void) {
+        self.onOpenSettings = onOpenSettings
+        if self.controller != nil { return }
+        self.controller = controller
+        self.navi = navi
+
+        searchCancellable = navi.$searchResults
+            .receive(on: RunLoop.main)
+            .sink { [weak self] places in
+                Task { @MainActor in self?.handleSearchResults(places) }
+            }
+
+        startTimer()
+        refreshNowPlaying()
+        if let pending = pendingDeepURL {
+            pendingDeepURL = nil
+            handleDeepLink(pending)
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        searchCancellable?.cancel()
+        searchCancellable = nil
+    }
+
+    func attach(webView: WKWebView) {
+        self.webView = webView
+        isWebReady = false
+        lastPayloadJSON = ""
+        lastNativeMap = nil
+        lastLanesJSON = ""
+        lastSearchJSON = ""
+    }
+
+    func webViewDidFinishLoad(_ webView: WKWebView) {
+        self.webView = webView
+        isWebReady = true
+        lastPayloadJSON = ""
+        lastNativeMap = nil
+        lastLanesJSON = ""
+        lastSearchJSON = ""
+        // 저장된 HUD 모드를 먼저 적용합니다.
+        let hud = UserDefaults.standard.string(forKey: ClusterDisplayPrefs.hudModeKey) ?? "off"
+        if let literal = Self.jsLiteral(hud) {
+            evaluate("window.TeslaCluster.setHudMode(\(literal))")
+        }
+        let queued = pendingJS
+        pendingJS = []
+        queued.forEach { evaluate($0) }
+    }
+
+    // MARK: Timer / push loop
+
+    private func startTimer() {
+        timer?.invalidate()
+        let t = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    private func tick() {
+        guard isWebReady, let controller, let navi else { return }
+        musicTick += 1
+        if musicTick % 10 == 0 { refreshNowPlaying() }
+        send(buildPayload(controller: controller, navi: navi))
+        updateNativeMapFlag(controller: controller, navi: navi)
+    }
+
+    private func evaluate(_ script: String) {
+        guard isWebReady, let webView else {
+            pendingJS.append(script)
+            return
+        }
+        webView.evaluateJavaScript(script) { _, error in
+            if let error {
+                print("[MyNv] JS evaluation error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func send(_ payload: [String: Any]) {
+        guard let json = Self.jsonString(payload) else { return }
+        if json == lastPayloadJSON { return }
+        lastPayloadJSON = json
+        evaluate("window.TeslaCluster.update(\(json))")
+    }
+
+    private func syncLanes(_ lanes: [[String: Any]]) {
+        guard let json = Self.jsonString(lanes) else { return }
+        if json == lastLanesJSON { return }
+        lastLanesJSON = json
+        evaluate("window.TeslaCluster.setLanes(\(json))")
+    }
+
+    private func updateNativeMapFlag(controller: VehicleController, navi: KakaoNaviManager) {
+        // 카카오내비 KNNaviView(실지도)가 붙어 있을 때만 HTML 목업 지도를 숨깁니다.
+        let visible = !controller.isDemoMode && navi.isGuidanceActive
+        if lastNativeMap != visible {
+            lastNativeMap = visible
+            evaluate("window.TeslaCluster.setNativeMap(\(visible ? "true" : "false"))")
+        }
+    }
+
+    // MARK: Payload (BLE·카카오내비 → HTML)
+
+    private func buildPayload(controller: VehicleController, navi: KakaoNaviManager) -> [String: Any] {
+        var p: [String: Any] = [:]
+        let demo = controller.isDemoMode
+        let connected = controller.status == .connected
+        let hasVehicle = demo || connected
+        let snap = controller.snapshot
+        let guiding = !demo && (navi.isGuidanceActive || navi.sdkState.isGuiding)
+
+        // 속도·출력·기어
+        let speed: Double = hasVehicle ? snap.speedKph : (guiding ? navi.gpsSpeedKph : 0)
+        p["speed"] = sanitize(speed)
+        p["powerKw"] = sanitize(hasVehicle ? snap.powerKw : 0)
+        p["gear"] = hasVehicle ? snap.gear.rawValue : "–"
+
+        // 배터리·주행가능거리
+        if hasVehicle {
+            p["batteryPct"] = sanitize(snap.batteryPercent)
+            p["rangeKm"] = sanitize(snap.rangeKm)
+        } else {
+            p["batteryPct"] = NSNull()
+            p["rangeKm"] = NSNull()
+        }
+
+        // 온도
+        if hasVehicle, let outside = snap.exteriorTempC {
+            p["outsideTempC"] = sanitize(outside)
+        } else {
+            p["outsideTempC"] = NSNull()
+        }
+        if hasVehicle, let inside = snap.interiorTempC {
+            p["insideTempC"] = sanitize(inside)
+        } else {
+            p["insideTempC"] = NSNull()
+        }
+
+        p["doorOpen"] = hasVehicle && snap.anyClosureOpen
+        p["bleState"] = demo ? "demo" : (connected ? "connected" : "offline")
+
+        // 전비(km/kWh): 주행 중 순간값(속도 km/h ÷ 출력 kW)을 지수평활
+        if hasVehicle, speed > 5, snap.powerKw > 1 {
+            let inst = min(max(speed / snap.powerKw, 0.5), 15.0)
+            effEMA = effEMA == nil ? inst : (effEMA! * 0.85 + inst * 0.15)
+        }
+        if hasVehicle, let eff = effEMA {
+            p["efficiencyKmPerKwh"] = sanitize(eff)
+        } else {
+            p["efficiencyKmPerKwh"] = NSNull()
+        }
+
+        // 공기압 경고: 2.4 bar(약 35 psi) 미만 타이어가 있을 때만
+        if hasVehicle, let low = lowestTire(snap) {
+            p["tpmsAlert"] = true
+            p["tpmsText"] = "⚠ 공기압 · \(low.0) \(Int(low.1.rounded())) psi"
+        } else {
+            p["tpmsAlert"] = false
+        }
+
+        // 재생 음악 (시스템 Now Playing)
+        p["showMusic"] = musicTitle != nil
+        if let title = musicTitle { p["musicTitle"] = title }
+        if let artist = musicArtist { p["musicArtist"] = artist }
+
+        // HUD 모드 (네이티브 설정에서 바꾸면 다음 tick 에 반영)
+        p["hudMode"] = UserDefaults.standard.string(forKey: ClusterDisplayPrefs.hudModeKey) ?? "off"
+
+        // 길안내(TBT·차선·단속카메라)
+        if demo {
+            let active = navi.demoGuidanceActive
+            p["navActive"] = active
+            p["navDestName"] = active ? navi.demoDestinationName : ""
+            p["tbtVisible"] = active
+            p["tbtDist"] = 320
+            p["tbtRoad"] = "영동대로"
+            p["laneVisible"] = active
+            p["laneDist"] = 450
+            syncLanes(active ? [
+                ["kind": "uturn", "active": false],
+                ["kind": "straight", "active": true],
+                ["kind": "straight", "active": true],
+                ["kind": "right", "active": false],
+            ] : [])
+            p["showCam"] = active
+            p["speedLimit"] = 80
+            p["camType"] = "고정식 단속"
+            p["camDist"] = 350
+            p["overspeedAlert"] = active
+        } else if guiding {
+            p["navActive"] = true
+            p["navDestName"] = navi.destinationName ?? ""
+
+            let guide = navi.turnGuide
+            let hasTbt = guide.rgCode >= 0
+            p["tbtVisible"] = hasTbt
+            if hasTbt {
+                p["tbtDist"] = max(0, guide.distanceM)
+                let name = guide.displayName
+                p["tbtRoad"] = name.isEmpty ? (navi.destinationName ?? "길안내") : name
+            }
+
+            var laneList: [[String: Any]] = []
+            if !guide.lanes.isEmpty {
+                laneList = guide.lanes.map { lane in
+                    ["kind": Self.laneKind(turnType: lane.turnType), "active": lane.isSuggested]
+                }
+            }
+            syncLanes(laneList)
+            p["laneVisible"] = !laneList.isEmpty
+            p["laneDist"] = max(0, guide.laneDistanceM)
+
+            let cam = navi.camera
+            p["showCam"] = cam.active
+            p["speedLimit"] = cam.active ? cam.limit : 0
+            p["camType"] = cam.kind.isEmpty ? "단속카메라" : cam.kind
+            p["camDist"] = cam.active ? max(0, cam.distanceM) : 0
+            p["overspeedAlert"] = cam.active
+        } else {
+            p["navActive"] = false
+            p["navDestName"] = ""
+            p["tbtVisible"] = false
+            p["laneVisible"] = false
+            p["showCam"] = false
+            p["speedLimit"] = 0
+            p["camType"] = ""
+            p["camDist"] = 0
+            p["overspeedAlert"] = false
+            syncLanes([])
+        }
+        return p
+    }
+
+    private func sanitize(_ value: Double) -> Double {
+        value.isFinite ? value : 0
+    }
+
+    private func lowestTire(_ snap: VehicleSnapshot) -> (String, Double)? {
+        let tires: [(String, Double?)] = [
+            ("앞좌", snap.tiresPSI.frontLeft),
+            ("앞우", snap.tiresPSI.frontRight),
+            ("뒤좌", snap.tiresPSI.rearLeft),
+            ("뒤우", snap.tiresPSI.rearRight),
+        ]
+        var low: (String, Double)?
+        for (name, value) in tires {
+            guard let value, value > 0, value < 35.0 else { continue }
+            if low == nil || value < low!.1 { low = (name, value) }
+        }
+        return low
+    }
+
+    private static func laneKind(turnType: Int) -> String {
+        let left = turnType & 1 != 0
+        let straight = turnType & 2 != 0
+        let right = turnType & 4 != 0
+        let uTurn = turnType & 8 != 0
+        if uTurn && !straight { return "uturn" }
+        if left && !straight && !right { return "left" }
+        if right && !straight && !left { return "right" }
+        if left && straight && !right { return "left" }
+        if right && straight && !left { return "right" }
+        return "straight"
+    }
+
+    private func refreshNowPlaying() {
+        let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+        let title = (info?[MPMediaItemPropertyTitle] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = (info?[MPMediaItemPropertyArtist] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newTitle = (title?.isEmpty ?? true) ? nil : title
+        let newArtist = (artist?.isEmpty ?? true) ? nil : artist
+        if newTitle != musicTitle { musicTitle = newTitle }
+        if newArtist != musicArtist { musicArtist = newArtist }
+    }
+
+    // MARK: Search results (KakaoNaviManager → JS)
+
+    private func handleSearchResults(_ places: [KakaoNaviPlace]) {
+        sendSearchResults(places)
+        if let pending = pendingSearchStart, let first = places.first {
+            pendingSearchStart = nil
+            navi?.startGuidance(to: first,
+                                via: pending.via.map { [$0] } ?? [],
+                                priority: pending.priority,
+                                avoidFare: pending.avoidFare)
+        }
+    }
+
+    private func sendSearchResults(_ places: [KakaoNaviPlace]) {
+        let list: [[String: Any]] = places.enumerated().map { index, place in
+            var dict: [String: Any] = [
+                "id": place.poiId.isEmpty ? "r-\(index)" : place.poiId,
+                "name": place.name,
+                "sub": place.address,
+            ]
+            if place.latitude != 0 || place.longitude != 0 {
+                dict["lat"] = place.latitude
+                dict["lng"] = place.longitude
+            }
+            return dict
+        }
+        guard let json = Self.jsonString(list) else { return }
+        if json == lastSearchJSON { return }
+        lastSearchJSON = json
+        evaluate("window.TeslaCluster.setSearchResults(\(json))")
+    }
+
+    // MARK: Deep link
+
+    func handleDeepLink(_ url: URL) {
+        guard let link = TeslaDeepLink.parse(url) else { return }
+        guard isWebReady, controller != nil else {
+            pendingDeepURL = url
+            return
+        }
+        switch link {
+        case let .nav(dest, dlat, dlng, viaName, vlat, vlng):
+            var dict: [String: Any] = ["name": dest]
+            if let dlat, let dlng, isValidKoreaCoordinate(lat: dlat, lng: dlng) {
+                dict["lat"] = dlat
+                dict["lng"] = dlng
+            }
+            if let viaName {
+                var via: [String: Any] = ["name": viaName]
+                if let vlat, let vlng, isValidKoreaCoordinate(lat: vlat, lng: vlng) {
+                    via["lat"] = vlat
+                    via["lng"] = vlng
+                }
+                dict["via"] = via
+            }
+            if let json = Self.jsonString(dict) {
+                evaluate("window.TeslaCluster.openRoutePreview(\(json))")
+            }
+        case let .addVia(name, lat, lng):
+            // 안내 중 목적지가 있으면 그 목적지 + 새 경유지로, 없으면 경유지 자체를 목적지로 엽니다.
+            var dest: [String: Any]
+            if let last = navi?.lastDestinationPlace {
+                dest = ["name": last.name, "address": last.address]
+                if last.latitude != 0 || last.longitude != 0 {
+                    dest["lat"] = last.latitude
+                    dest["lng"] = last.longitude
+                }
+                var via: [String: Any] = ["name": name]
+                if let lat, let lng, isValidKoreaCoordinate(lat: lat, lng: lng) {
+                    via["lat"] = lat
+                    via["lng"] = lng
+                }
+                dest["via"] = via
+            } else {
+                dest = ["name": name]
+                if let lat, let lng, isValidKoreaCoordinate(lat: lat, lng: lng) {
+                    dest["lat"] = lat
+                    dest["lng"] = lng
+                }
+            }
+            if let json = Self.jsonString(dest) {
+                evaluate("window.TeslaCluster.openRoutePreview(\(json))")
+            }
+        }
+    }
+
+    // MARK: JS → Swift messages
+
+    private func handleMessage(_ body: [String: Any]) {
+        guard let type = body["type"] as? String else { return }
+        switch type {
+        case "openSettings":
+            onOpenSettings?(false)
+        case "openPairing":
+            onOpenSettings?(true)
+        case "orientation":
+            let portrait = doubleValue(body["portrait"]).map { $0 != 0 } ?? true
+            OrientationController.request(portrait: portrait) { [weak self] in
+                Task { @MainActor in
+                    // 기기 회전 요청이 실패하면 화면 모드도 원래대로 되돌립니다.
+                    self?.evaluate("window.setOrientationMode(\(portrait ? "false" : "true"))")
+                }
+            }
+        case "startRoute":
+            handleStartRoute(body)
+        case "stopNavigation":
+            navi?.stopGuidance()
+        case "search":
+            let query = (body["query"] as? String) ?? ""
+            navi?.search(query)
+        case "vehicleControl":
+            let action = (body["action"] as? String) ?? ""
+            switch action {
+            case "lock": controller?.toggleLock()
+            case "trunk": controller?.toggleTrunk()
+            case "frunk": controller?.openFrunk()
+            case "climate": controller?.toggleClimate()
+            default: break
+            }
+        case "hudMode":
+            if let mode = body["mode"] as? String,
+               ["off", "flip-y", "flip-x"].contains(mode) {
+                UserDefaults.standard.set(mode, forKey: ClusterDisplayPrefs.hudModeKey)
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleStartRoute(_ body: [String: Any]) {
+        guard let dest = body["destination"] as? [String: Any] else { return }
+        let name = ((dest["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = (dest["address"] as? String) ?? ""
+        let lat = doubleValue(dest["lat"])
+        let lng = doubleValue(dest["lng"])
+        let routeKey = (body["routeKey"] as? String) ?? "rec"
+        let via = viaPlace(from: body["via"] as? [String: Any])
+        let priority = Self.priority(for: routeKey)
+        let avoidFare = routeKey == "free"
+
+        if let lat, let lng, isValidKoreaCoordinate(lat: lat, lng: lng) {
+            let place = KakaoNaviPlace.place(name: name.isEmpty ? address : name,
+                                             address: address,
+                                             longitude: lng,
+                                             latitude: lat)
+            navi?.startGuidance(to: place,
+                                via: via.map { [$0] } ?? [],
+                                priority: priority,
+                                avoidFare: avoidFare)
+        } else if !name.isEmpty {
+            // 좌표가 없는 딥링크/경유지 → 이름으로 장소 검색 후 첫 결과로 안내를 시작합니다.
+            pendingSearchStart = PendingStart(name: name, address: address, via: via, priority: priority, avoidFare: avoidFare)
+            navi?.search(name)
+        } else {
+            navi?.guidanceError = "목적지 정보가 올바르지 않습니다."
+        }
+    }
+
+    /// 웹 경로 카드 key → KNSDK KNRoutePriority (0 추천, 1 시간, 2 거리, 3 고속도로, 4 큰길, 5 선호)
+    private static func priority(for routeKey: String) -> Int {
+        switch routeKey {
+        case "fast": return 1   // 시간 우선
+        case "free": return 2   // 거리 우선 + 유료도로 회피
+        case "hw": return 3     // 고속도로 우선
+        case "wide": return 4   // 큰길 우선
+        default: return 0       // 내비추천
+        }
+    }
+
+    private func viaPlace(from dict: [String: Any]?) -> KakaoNaviPlace? {
+        guard let dict else { return nil }
+        let name = ((dict["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = (dict["address"] as? String) ?? ""
+        guard let lat = doubleValue(dict["lat"]), let lng = doubleValue(dict["lng"]),
+              isValidKoreaCoordinate(lat: lat, lng: lng) else { return nil }
+        return KakaoNaviPlace.place(name: name.isEmpty ? address : name,
+                                    address: address,
+                                    longitude: lng,
+                                    latitude: lat)
+    }
+
+    private func isValidKoreaCoordinate(lat: Double, lng: Double) -> Bool {
+        lat >= 33.0 && lat <= 39.5 && lng >= 124.0 && lng <= 132.0
+    }
+
+    private func doubleValue(_ raw: Any?) -> Double? {
+        if let number = raw as? NSNumber { return number.doubleValue }
+        if let text = raw as? String { return Double(text) }
+        return nil
+    }
+
+    private static func jsonString(_ object: Any) -> String? {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object),
+              let string = String(data: data, encoding: .utf8) else { return nil }
+        return string
+    }
+
+    private static func jsLiteral(_ string: String) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: [string]),
+              let wrapped = String(data: data, encoding: .utf8),
+              wrapped.count >= 2 else { return nil }
+        return String(wrapped.dropFirst().dropLast())
+    }
+}
+
+extension ClusterWebBridge: WKScriptMessageHandler {
+    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "teslaBridge", let body = message.body as? [String: Any] else { return }
+        Task { @MainActor [weak self] in
+            self?.handleMessage(body)
+        }
+    }
+}
+
+// MARK: - WKWebView 호스트
+
+/// 앱 번들의 cluster.html(MyNv 웹 클러스터)을 로드하는 WKWebView.
+/// 배경 투명 → 뒤에 깔린 네이티브 카카오내비 지도(KNNaviView)가 비쳐 보입니다.
+struct ClusterWebView: UIViewRepresentable {
+    let bridge: ClusterWebBridge
+
+    func makeCoordinator() -> Coordinator { Coordinator(bridge: bridge) }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        weak var bridge: ClusterWebBridge?
+
+        init(bridge: ClusterWebBridge) {
+            self.bridge = bridge
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Task { @MainActor [weak self] in
+                self?.bridge?.webViewDidFinishLoad(webView)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            print("[MyNv] webView didFail: \(error.localizedDescription)")
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            print("[MyNv] webView provisional didFail: \(error.localizedDescription)")
+        }
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.userContentController.add(bridge, name: "teslaBridge")
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.showsVerticalScrollIndicator = false
+        webView.scrollView.showsHorizontalScrollIndicator = false
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
+        webView.isMultipleTouchEnabled = false
+        webView.accessibilityIdentifier = "clusterWebView"
+
+        bridge.attach(webView: webView)
+
+        if let url = Bundle.main.url(forResource: "cluster", withExtension: "html") {
+            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            webView.loadHTMLString(
+                "<html><body style='margin:0;background:#000;color:#fff;font-family:-apple-system;padding:24px'>MyNv: cluster.html 리소스를 찾을 수 없습니다.</body></html>",
+                baseURL: nil
+            )
+        }
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}

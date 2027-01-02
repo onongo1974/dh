@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsView: View {
+    var focusPairing: Bool = false
     @EnvironmentObject private var controller: VehicleController
     @EnvironmentObject private var navi: KakaoNaviManager
     @Environment(\.dismiss) private var dismiss
@@ -8,36 +9,46 @@ struct SettingsView: View {
     @State private var showDestinationSearch = false
     @State private var kakaoKeyInput = ""
     @State private var showKakaoKey = false
+    @State private var hudMode: String = UserDefaults.standard.string(forKey: ClusterDisplayPrefs.hudModeKey) ?? "off"
 
     var body: some View {
         NavigationStack {
-            List {
-                vehicleSection
-                navigationSection
-                controlSection
-                kakaoSection
-                connectionSection
-                keySection
-                demoSection
-                logSection
-            }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background.ignoresSafeArea())
-            .tint(Theme.accent)
-            .navigationTitle("설정 및 페어링")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("완료") { dismiss() }
+            ScrollViewReader { proxy in
+                List {
+                    vehicleSection
+                    navigationSection
+                    displaySection
+                    controlSection
+                    kakaoSection
+                    connectionSection
+                    keySection
+                    demoSection
+                    logSection
                 }
-            }
-            .confirmationDialog("BLE 키를 삭제할까요?", isPresented: $showResetKeyConfirm, titleVisibility: .visible) {
-                Button("키 삭제", role: .destructive) {
-                    controller.resetKey()
+                .scrollContentBackground(.hidden)
+                .background(Theme.background.ignoresSafeArea())
+                .tint(Theme.accent)
+                .navigationTitle("설정 및 페어링")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("완료") { dismiss() }
+                    }
                 }
-                Button("취소", role: .cancel) {}
-            } message: {
-                Text("이 기기에 저장된 키만 삭제됩니다. 차량 화이트리스트에 남은 키는 차량 화면에서 지워 주세요.")
+                .confirmationDialog("BLE 키를 삭제할까요?", isPresented: $showResetKeyConfirm, titleVisibility: .visible) {
+                    Button("키 삭제", role: .destructive) {
+                        controller.resetKey()
+                    }
+                    Button("취소", role: .cancel) {}
+                } message: {
+                    Text("이 기기에 저장된 키만 삭제됩니다. 차량 화이트리스트에 남은 키는 차량 화면에서 지워 주세요.")
+                }
+                .onAppear {
+                    guard focusPairing else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        withAnimation { proxy.scrollTo("bleKeySection", anchor: .top) }
+                    }
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -69,6 +80,50 @@ struct SettingsView: View {
             Text("길안내")
         } footer: {
             Text("목적지를 검색하면 계기판 화면이 카카오내비 지도로 바뀌고, 왼쪽 클러스터의 TBT 카드·하단 차선 안내가 실제 길안내 정보로 표시됩니다.")
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    // MARK: - 화면 · HUD 모드
+
+    private var displaySection: some View {
+        Section {
+            Picker("HUD 모드", selection: Binding(
+                get: { hudMode },
+                set: { newValue in
+                    hudMode = newValue
+                    UserDefaults.standard.set(newValue, forKey: ClusterDisplayPrefs.hudModeKey)
+                }
+            )) {
+                Text("꺼짐").tag("off")
+                Text("상하 반전").tag("flip-y")
+                Text("좌우 반전").tag("flip-x")
+            }
+            .pickerStyle(.segmented)
+
+            HStack(spacing: 8) {
+                Button {
+                    OrientationController.request(portrait: true)
+                } label: {
+                    Label("세로 (검색)", systemImage: "iphone.portrait")
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    OrientationController.request(portrait: false)
+                } label: {
+                    Label("가로 (주행)", systemImage: "iphone.landscape")
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+        } header: {
+            Text("화면 · HUD 모드")
+        } footer: {
+            Text("HUD 모드는 앞유리 반사용 반전 화면입니다. 화면 방향 버튼으로 세로 검색 화면과 가로 주행 계기판을 전환할 수 있고, 기기를 실제로 돌려도 자동으로 바뀝니다.")
         }
         .listRowBackground(Theme.card)
     }
@@ -325,6 +380,7 @@ struct SettingsView: View {
                     .foregroundStyle(controller.hasKey ? Theme.green : Theme.amber)
             }
             .font(.subheadline)
+            .id("bleKeySection")
 
             HStack {
                 Text("공개키 지문")

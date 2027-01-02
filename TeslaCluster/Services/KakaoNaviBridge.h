@@ -134,6 +134,16 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
                   completion:(void (^ _Nullable)(BOOL success, NSString * _Nullable errorMessage))completion
     NS_SWIFT_NAME(startGuidance(to:completion:));
 
+/// 경유지·경로 옵션을 포함한 길안내 시작.
+/// priority: 0 추천, 1 시간 우선, 2 거리 우선, 3 고속도로 우선, 4 큰길 우선, 5 선호
+/// avoidFare: YES 면 유료도로 회피(KNRouteAvoidOption_Fare)
+- (void)startGuidanceToPlace:(KakaoNaviPlace *)place
+                   viaPlaces:(NSArray<KakaoNaviPlace *> * _Nullable)viaPlaces
+                    priority:(NSInteger)priority
+                   avoidFare:(BOOL)avoidFare
+                  completion:(void (^ _Nullable)(BOOL success, NSString * _Nullable errorMessage))completion
+    NS_SWIFT_NAME(startGuidance(to:via:priority:avoidFare:completion:));
+
 /// 길안내를 종료하고 KNNaviView를 제거합니다.
 - (void)stopGuidance NS_SWIFT_NAME(stopGuidance());
 

@@ -476,6 +476,14 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 
 - (void)startGuidanceToPlace:(KakaoNaviPlace *)place
                   completion:(void (^ _Nullable)(BOOL, NSString * _Nullable))completion {
+    [self startGuidanceToPlace:place viaPlaces:nil priority:0 avoidFare:NO completion:completion];
+}
+
+- (void)startGuidanceToPlace:(KakaoNaviPlace *)place
+                   viaPlaces:(NSArray<KakaoNaviPlace *> * _Nullable)viaPlaces
+                    priority:(NSInteger)priority
+                   avoidFare:(BOOL)avoidFare
+                  completion:(void (^ _Nullable)(BOOL, NSString * _Nullable))completion {
     if (!self.isInitialized) {
         if (completion) { completion(NO, @"카카오내비 SDK가 아직 준비되지 않았습니다. 설정에서 앱 키를 확인해 주세요."); }
         return;
@@ -534,11 +542,31 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
                                                 y:(SInt32)goalY
                                           address:goalAddress];
 
+    // 경유지: WGS84 좌표를 KATEC 으로 변환해 KNPOI 로 만듭니다.
+    NSMutableArray<KNPOI *> *viaPois = [NSMutableArray array];
+    for (KakaoNaviPlace *v in viaPlaces) {
+        if (v == nil) { continue; }
+        NSInteger vx = v.katecX;
+        NSInteger vy = v.katecY;
+        if ((vx == 0 || vy == 0) && v.latitude != 0.0 && v.longitude != 0.0) {
+            IntPoint convertedVia = [sdk convertWGS84ToKATECWithLongitude:v.longitude latitude:v.latitude];
+            vx = convertedVia.x;
+            vy = convertedVia.y;
+        }
+        if (vx == 0 || vy == 0) { continue; }
+        NSString *viaName = v.name.length > 0 ? v.name : @"경유지";
+        KNPOI *viaPoi = [[KNPOI alloc] initWithName:viaName
+                                                  x:(SInt32)vx
+                                                  y:(SInt32)vy
+                                            address:(v.address.length > 0 ? v.address : @"")];
+        [viaPois addObject:viaPoi];
+    }
+
     [self setStateAndNotify:KakaoNaviBridgeStateRouting message:nil];
 
     [sdk makeTripWithStart:startPoi
                       goal:goalPoi
-                      vias:nil
+                      vias:(viaPois.count > 0 ? viaPois : nil)
                 completion:^(KNError * _Nullable error, KNTrip * _Nullable trip) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (error != nil || trip == nil) {
@@ -547,12 +575,15 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
                 if (completion) { completion(NO, msg); }
                 return;
             }
-            [self beginGuidanceWithTrip:trip completion:completion];
+            [self beginGuidanceWithTrip:trip priority:priority avoidFare:avoidFare completion:completion];
         });
     }];
 }
 
-- (void)beginGuidanceWithTrip:(KNTrip *)trip completion:(void (^ _Nullable)(BOOL, NSString * _Nullable))completion {
+- (void)beginGuidanceWithTrip:(KNTrip *)trip
+                     priority:(NSInteger)priority
+                    avoidFare:(BOOL)avoidFare
+                   completion:(void (^ _Nullable)(BOOL, NSString * _Nullable))completion {
     KNSDK *sdk = [KNSDK sharedInstance];
     KNDriveGuidance *guidance = sdk != nil ? (KNDriveGuidance *)[sdk sharedGuidance] : nil;
     if (guidance == nil) {
@@ -576,12 +607,20 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     guidance.voiceGuideDelegate = self;
     guidance.citsGuideDelegate = self;
 
-    KNRoutePriority priority = KNRoutePriority_Recommand;
-    SInt32 avoidOption = (SInt32)KNRouteAvoidOption_None;
+    KNRoutePriority routePriority = KNRoutePriority_Recommand;
+    switch (priority) {
+        case 1: routePriority = KNRoutePriority_Time; break;
+        case 2: routePriority = KNRoutePriority_Distance; break;
+        case 3: routePriority = KNRoutePriority_HighWay; break;
+        case 4: routePriority = KNRoutePriority_WideWay; break;
+        case 5: routePriority = KNRoutePriority_Preferred; break;
+        default: routePriority = KNRoutePriority_Recommand; break;
+    }
+    SInt32 avoidOption = avoidFare ? (SInt32)KNRouteAvoidOption_Fare : (SInt32)KNRouteAvoidOption_None;
 
     KNNaviView *naviView = [[KNNaviView alloc] initWithGuidance:guidance
                                                            trip:trip
-                                                    routeOption:priority
+                                                    routeOption:routePriority
                                                     avoidOption:avoidOption];
     naviView.guideStateDelegate = self;
     naviView.stateDelegate = self;

@@ -332,11 +332,15 @@ final class KakaoNaviManager: NSObject, ObservableObject {
         searchError = nil
     }
 
-    func startGuidance(to place: KakaoNaviPlace) {
+    /// 마지막으로 안내를 시작한 목적지 (경유지 추가 딥링크에서 재사용).
+    private(set) var lastDestinationPlace: KakaoNaviPlace?
+
+    func startGuidance(to place: KakaoNaviPlace, via: [KakaoNaviPlace] = [], priority: Int = 0, avoidFare: Bool = false) {
         guidanceError = nil
         ensureLocationUpdates()
-        appendLog("경로 검색: \(place.name)")
-        bridge.startGuidance(to: place) { [weak self] success, message in
+        lastDestinationPlace = place
+        appendLog("경로 검색: \(place.name)" + (via.isEmpty ? "" : " (경유 \(via.count)곳)"))
+        bridge.startGuidance(to: place, via: via, priority: priority, avoidFare: avoidFare) { [weak self] success, message in
             guard let self else { return }
             if success {
                 self.destinationName = place.name
