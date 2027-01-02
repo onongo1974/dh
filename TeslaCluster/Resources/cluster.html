@@ -2903,6 +2903,12 @@
       if (APP_MODE) { bridgeSend('openSettings'); return; }
       $('settingsDrawer').classList.add('open');
     });
+    // 앱 모드: 우측 상단 BLE 알약을 누르면 연결 시 설정, 미연결/데모 시 BLE 키 등록(페어링) 설정으로 이동.
+    $('uiBlePill').style.cursor = 'pointer';
+    $('uiBlePill').addEventListener('click', () => {
+      if (!APP_MODE) return;
+      bridgeSend(state.bleState === 'connected' ? 'openSettings' : 'openPairing');
+    });
     $('btnCloseSettings').addEventListener('click', () => $('settingsDrawer').classList.remove('open'));
     $('settingsDrawer').addEventListener('click', (e) => {
       if (e.target === $('settingsDrawer')) $('settingsDrawer').classList.remove('open');
