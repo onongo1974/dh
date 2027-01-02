@@ -131,6 +131,8 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     @Published private(set) var camera: CameraDisplayState = .inactive
     @Published private(set) var remainDistanceM: Int = 0
     @Published private(set) var remainTimeS: Int = 0
+    /// 지금까지 주행한 경로 거리(m). 진행 바 계산에만 사용합니다.
+    @Published private(set) var elapsedDistanceM: Int = 0
     @Published private(set) var destinationName: String?
     @Published private(set) var isGuidanceActive: Bool = false
     @Published private(set) var logLines: [String] = []
@@ -145,6 +147,13 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     /// 데모 모드에서 미리 보는 가상 목적지·안내 상태.
     @Published var demoGuidanceActive: Bool = true
     @Published var demoDestinationName: String = "강남역 2호선 입구"
+
+    /// 길안내 진행률(0~1): 주행 거리 ÷ (주행 + 남은) 거리. 경로 정보가 없으면 nil.
+    var etaProgress: Double? {
+        let total = elapsedDistanceM + remainDistanceM
+        guard total > 0 else { return nil }
+        return min(1.0, max(0.0, Double(elapsedDistanceM) / Double(total)))
+    }
 
     // MARK: - Private
 
@@ -265,17 +274,41 @@ final class KakaoNaviManager: NSObject, ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isSearching = false
-                let places: [KakaoNaviPlace] = mapItems.compactMap { item in
+                // Apple 지도 결과를 먼저 모은 뒤, 같은 이름(예: "스타벅스")만 여러 개면
+                // 실제 도로명·동 이름으로 구분해 표시합니다. (없는 지점명을 만들어 내지 않음)
+                var candidates: [(name: String, address: String, locator: String, longitude: Double, latitude: Double)] = []
+                var seen = Set<String>()
+                for item in mapItems {
                     let coordinate = item.placemark.coordinate
                     guard CLLocationCoordinate2DIsValid(coordinate),
                           coordinate.latitude >= 33.0, coordinate.latitude <= 39.0,
-                          coordinate.longitude >= 124.0, coordinate.longitude <= 133.0 else { return nil }
+                          coordinate.longitude >= 124.0, coordinate.longitude <= 133.0 else { continue }
                     let name = (item.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let address = Self.koreanAddress(from: item.placemark)
-                    return KakaoNaviPlace.place(name: name,
-                                                address: address,
-                                                longitude: coordinate.longitude,
-                                                latitude: coordinate.latitude)
+                    // 같은 이름·같은 주소로 중복 내려온 항목은 한 번만 표시합니다.
+                    let key = "\(name.lowercased())|\(address)"
+                    if !seen.insert(key).inserted { continue }
+                    let locator = Self.locator(from: item.placemark)
+                    candidates.append((name: name, address: address, locator: locator, longitude: coordinate.longitude, latitude: coordinate.latitude))
+                }
+                var nameCounts: [String: Int] = [:]
+                for candidate in candidates where !candidate.name.isEmpty {
+                    nameCounts[candidate.name.lowercased(), default: 0] += 1
+                }
+                let places: [KakaoNaviPlace] = candidates.map { candidate in
+                    var displayName = candidate.name
+                    if !candidate.name.isEmpty,
+                       (nameCounts[candidate.name.lowercased()] ?? 0) > 1,
+                       !candidate.locator.isEmpty {
+                        displayName = "\(candidate.name) · \(candidate.locator)"
+                    }
+                    if displayName.isEmpty {
+                        displayName = candidate.address.isEmpty ? "이름 없는 장소" : candidate.address
+                    }
+                    return KakaoNaviPlace.place(name: displayName,
+                                                address: candidate.address,
+                                                longitude: candidate.longitude,
+                                                latitude: candidate.latitude)
                 }
                 if !places.isEmpty {
                     self.searchResults = places
@@ -308,13 +341,12 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     }
 
     /// MKPlacemark를 한국식 주소 문자열(시/도 구 주소 도로명 번지)로 정리합니다.
+    /// "서울특별시 서울특별시 구로동", "구로동 구로동"처럼 앞에 이미 나온 토큰은 제거합니다.
     private static func koreanAddress(from placemark: MKPlacemark) -> String {
         var parts: [String] = []
         if let area = placemark.administrativeArea, !area.isEmpty { parts.append(area) }
         if let locality = placemark.locality, !locality.isEmpty { parts.append(locality) }
-        if let subLocality = placemark.subLocality, !subLocality.isEmpty, subLocality != placemark.locality {
-            parts.append(subLocality)
-        }
+        if let subLocality = placemark.subLocality, !subLocality.isEmpty { parts.append(subLocality) }
         if let street = placemark.thoroughfare, !street.isEmpty {
             if let number = placemark.subThoroughfare, !number.isEmpty {
                 parts.append("\(street) \(number)")
@@ -322,9 +354,38 @@ final class KakaoNaviManager: NSObject, ObservableObject {
                 parts.append(street)
             }
         }
-        let composed = parts.joined(separator: " ")
+        let composed = joinedUniqueAddress(parts)
         if !composed.isEmpty { return composed }
-        return placemark.title ?? ""
+        return joinedUniqueAddress([placemark.title ?? ""])
+    }
+
+    /// 같은 브랜드명 결과를 구분할 때만 쓰는 짧은 위치 표기(도로명+번지 우선, 없으면 동/구).
+    private static func locator(from placemark: MKPlacemark) -> String {
+        var parts: [String] = []
+        if let street = placemark.thoroughfare?.trimmingCharacters(in: .whitespacesAndNewlines), !street.isEmpty {
+            parts.append(street)
+            if let number = placemark.subThoroughfare?.trimmingCharacters(in: .whitespacesAndNewlines), !number.isEmpty {
+                parts.append(number)
+            }
+        } else if let sub = placemark.subLocality?.trimmingCharacters(in: .whitespacesAndNewlines), !sub.isEmpty {
+            parts.append(sub)
+        } else if let locality = placemark.locality?.trimmingCharacters(in: .whitespacesAndNewlines), !locality.isEmpty {
+            parts.append(locality)
+        }
+        return joinedUniqueAddress(parts)
+    }
+
+    /// 공백 단위 토큰을 합치되 이미 앞에 나온 토큰은 한 번만 남깁니다.
+    private static func joinedUniqueAddress(_ parts: [String]) -> String {
+        var seen = Set<String>()
+        var tokens: [String] = []
+        for part in parts {
+            for token in part.split(whereSeparator: { $0.isWhitespace }) {
+                let value = String(token)
+                if seen.insert(value).inserted { tokens.append(value) }
+            }
+        }
+        return tokens.joined(separator: " ")
     }
 
     func clearSearch() {
@@ -365,6 +426,7 @@ final class KakaoNaviManager: NSObject, ObservableObject {
         gpsSpeedKph = 0
         remainDistanceM = 0
         remainTimeS = 0
+        elapsedDistanceM = 0
         if turnGuide != TurnGuideState() { turnGuide = TurnGuideState() }
         if clearDestination {
             destinationName = nil
@@ -512,8 +574,10 @@ extension KakaoNaviManager: KakaoNaviBridgeDelegate {
     func bridge(didUpdateRouteInfo info: [String: Any]) {
         let distance = max(0, Self.intValue(info["distanceM"]))
         let time = max(0, Self.intValue(info["timeS"]))
+        let elapsed = max(0, Self.intValue(info["elapsedDistM"]))
         if remainDistanceM != distance { remainDistanceM = distance }
         if remainTimeS != time { remainTimeS = time }
+        if elapsedDistanceM != elapsed { elapsedDistanceM = elapsed }
     }
 
     func bridge(didUpdateTurnGuide info: [String: Any]) {

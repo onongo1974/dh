@@ -68,8 +68,8 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
 - (void)bridgeDidUpdateCameraInfo:(NSDictionary<NSString *, id> *)info
     NS_SWIFT_NAME(bridge(didUpdateCameraInfo:));
 
-/// 남은 거리·시간.
-/// 키: distanceM(Int), timeS(Int)
+/// 남은 거리·시간·주행 거리.
+/// 키: distanceM(Int), timeS(Int), elapsedDistM(Int, 지금까지 주행한 경로 거리)
 - (void)bridgeDidUpdateRouteInfo:(NSDictionary<NSString *, id> *)info
     NS_SWIFT_NAME(bridge(didUpdateRouteInfo:));
 

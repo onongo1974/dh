@@ -311,6 +311,17 @@ final class ClusterWebBridge: NSObject, ObservableObject {
             let active = navi.demoGuidanceActive
             p["navActive"] = active
             p["navDestName"] = active ? navi.demoDestinationName : ""
+            // 데모: 샘플 ETA·교통 패턴(실측값 아님). 비활성이면 --/숨김.
+            if active {
+                p["remainDistanceM"] = 3300
+                p["remainTimeS"] = 840
+                p["etaProgress"] = 0.45
+            } else {
+                p["remainDistanceM"] = NSNull()
+                p["remainTimeS"] = NSNull()
+                p["etaProgress"] = NSNull()
+            }
+            p["etaTrafficDemo"] = active
             p["tbtVisible"] = active
             p["tbtDist"] = 320
             p["tbtRoad"] = "영동대로"
@@ -330,6 +341,15 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         } else if guiding {
             p["navActive"] = true
             p["navDestName"] = navi.destinationName ?? ""
+            // 실제 길안내: 남은 거리·시간 실시간 전달 (혼잡도 API가 없어 진행 바는 단색 파랑)
+            p["remainDistanceM"] = navi.remainDistanceM
+            p["remainTimeS"] = navi.remainTimeS
+            if let progress = navi.etaProgress {
+                p["etaProgress"] = progress
+            } else {
+                p["etaProgress"] = NSNull()
+            }
+            p["etaTrafficDemo"] = false
 
             let guide = navi.turnGuide
             let hasTbt = guide.rgCode >= 0
@@ -359,6 +379,10 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         } else {
             p["navActive"] = false
             p["navDestName"] = ""
+            p["remainDistanceM"] = NSNull()
+            p["remainTimeS"] = NSNull()
+            p["etaProgress"] = NSNull()
+            p["etaTrafficDemo"] = false
             p["tbtVisible"] = false
             p["laneVisible"] = false
             p["showCam"] = false

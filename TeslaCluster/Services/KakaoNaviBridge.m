@@ -326,6 +326,10 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
             }
         }
     }
+    if (list == nil) {
+        // 응답 키 이름·중첩 깊이가 조금 달라도 POI 항목 배열을 찾아냅니다.
+        list = [self findPoiArrayIn:result depth:0];
+    }
 
     NSMutableArray<KakaoNaviPlace *> *places = [NSMutableArray array];
     if ([list isKindOfClass:[NSArray class]]) {
@@ -353,6 +357,43 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
                         firstItemKeys]];
     }
     return places;
+}
+
+/// 응답 딕셔너리에서 POI 항목(딕셔너리) 배열을 재귀적으로 찾습니다.
+/// 최상위 poi_list 가 없는/중첩된 변형을 위한 방어적 탐색입니다.
+- (nullable NSArray *)findPoiArrayIn:(id)node depth:(NSInteger)depth {
+    if (node == nil || depth > 4) { return nil; }
+    if ([node isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)node;
+        for (id keyObj in dict.allKeys) {
+            if (![keyObj isKindOfClass:[NSString class]]) { continue; }
+            NSString *lower = [(NSString *)keyObj lowercaseString];
+            if ([lower containsString:@"poi"] && ([lower containsString:@"list"] || [lower isEqualToString:@"pois"])) {
+                id value = dict[keyObj];
+                if ([value isKindOfClass:[NSArray class]]) {
+                    NSArray *arr = (NSArray *)value;
+                    if (arr.count > 0 && [arr.firstObject isKindOfClass:[NSDictionary class]]) { return arr; }
+                } else if ([value isKindOfClass:[NSDictionary class]]) {
+                    NSArray *vals = [(NSDictionary *)value allValues];
+                    if (vals.count > 0 && [vals.firstObject isKindOfClass:[NSDictionary class]]) { return vals; }
+                }
+            }
+        }
+        for (id value in dict.allValues) {
+            if ([value isKindOfClass:[NSDictionary class]] || [value isKindOfClass:[NSArray class]]) {
+                NSArray *found = [self findPoiArrayIn:value depth:depth + 1];
+                if (found != nil) { return found; }
+            }
+        }
+    } else if ([node isKindOfClass:[NSArray class]]) {
+        for (id value in (NSArray *)node) {
+            if ([value isKindOfClass:[NSDictionary class]] || [value isKindOfClass:[NSArray class]]) {
+                NSArray *found = [self findPoiArrayIn:value depth:depth + 1];
+                if (found != nil) { return found; }
+            }
+        }
+    }
+    return nil;
 }
 
 - (nullable KakaoNaviPlace *)placeFromDictionary:(NSDictionary *)dict {
@@ -450,6 +491,7 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
         }
         if ([value isKindOfClass:[NSString class]]) {
             NSString *s = [(NSString *)value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            s = [s stringByReplacingOccurrencesOfString:@"," withString:@""];
             if (s.length > 0) {
                 NSScanner *scanner = [NSScanner scannerWithString:s];
                 double parsed = 0.0;
@@ -709,7 +751,7 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     }
     [self notifyCameraInfo:@{@"active": @NO}];
     [self notifySpeed:0];
-    [self notifyRouteInfoWithDistance:0 time:0];
+    [self notifyRouteInfoWithDistance:0 time:0 elapsed:0];
     [self notifyTurnGuide:nil];
 }
 
@@ -855,9 +897,9 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     }
 }
 
-- (void)notifyRouteInfoWithDistance:(NSInteger)distanceM time:(NSInteger)timeS {
+- (void)notifyRouteInfoWithDistance:(NSInteger)distanceM time:(NSInteger)timeS elapsed:(NSInteger)elapsedM {
     if ([self.delegate respondsToSelector:@selector(bridgeDidUpdateRouteInfo:)]) {
-        [self.delegate bridgeDidUpdateRouteInfo:@{@"distanceM": @(distanceM), @"timeS": @(timeS)}];
+        [self.delegate bridgeDidUpdateRouteInfo:@{@"distanceM": @(distanceM), @"timeS": @(timeS), @"elapsedDistM": @(elapsedM)}];
     }
 }
 
@@ -1056,7 +1098,8 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     if (trip != nil) {
         SInt32 remainDist = [trip remainDist];
         SInt32 remainTime = [trip remainTime];
-        [self notifyRouteInfoWithDistance:(NSInteger)MAX(0, remainDist) time:(NSInteger)MAX(0, remainTime)];
+        SInt32 elapsedDist = [trip elapsedDist];
+        [self notifyRouteInfoWithDistance:(NSInteger)MAX(0, remainDist) time:(NSInteger)MAX(0, remainTime) elapsed:(NSInteger)MAX(0, elapsedDist)];
     }
     [self notifyCameraDistanceUpdate];
 }
