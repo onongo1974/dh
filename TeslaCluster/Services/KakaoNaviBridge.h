@@ -165,6 +165,10 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
 /// 지도(경로선·자차·지도 이동/확대)만 남깁니다. KNNaviView.mapView 는 그대로 표시합니다.
 - (void)hideBuiltInOverlays NS_SWIFT_NAME(hideBuiltInOverlays());
 
+/// 숨어 있는 카카오 지도의 "현위치로" 버튼을 대신 눌러 지도를 현위치·안내 시점으로 되돌립니다.
+/// (HUD 의 다크 "현위치로" 버튼 → JS recenterMap → 이 메서드)
+- (void)recenterMap NS_SWIFT_NAME(recenterMap());
+
 /// KNSDK GPS가 아직 위치를 못 잡았을 때 쓸 출발지(WGS84). CoreLocation 위치로 갱신.
 - (void)updateFallbackStartLatitude:(double)latitude
                           longitude:(double)longitude

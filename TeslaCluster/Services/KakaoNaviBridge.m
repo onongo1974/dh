@@ -19,6 +19,20 @@
 #import <KNSDK/KNNaviView.h>
 #import <math.h>
 
+/// KNSDK-UI 1.12.22 공개 헤더(KNNaviView.h / KNNaviMapView.h)에는 노출되지 않았지만
+/// KNSDK 바이너리의 Objective-C 메서드 목록에서 확인한 현위치 복귀 API.
+///   - KNNaviMapView: -goToCurPos (v16@0:8), -mapStateNone (v16@0:8)
+///   - KNNaviView:    -goToCurPos: (v24@0:8@16), -goToCurPos (v16@0:8)
+/// respondsToSelector 로 확인한 뒤에만 호출합니다.
+@interface KNNaviMapView (MyNvPrivateRecenter)
+- (void)goToCurPos;
+- (void)mapStateNone;
+@end
+
+@interface KNNaviView (MyNvPrivateRecenter)
+- (void)goToCurPos;
+@end
+
 static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 
 #pragma mark - KakaoNaviPlace
@@ -112,6 +126,8 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 
 @property (nonatomic, assign) BOOL lifecycleObserversInstalled;
 @property (nonatomic, assign) BOOL nativeLocButtonHidden;
+/// 라벨 문구로 찾아 숨긴 카카오 원본 "현위치로" 컨트롤(약한 참조). recenterMap 에서 재사용합니다.
+@property (nonatomic, weak, nullable) UIView *nativeCurrentLocationButton;
 
 @property (nonatomic, assign) BOOL fallbackStartValid;
 @property (nonatomic, assign) double fallbackLatitude;
@@ -1061,6 +1077,7 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     self.currentDirection = nil;
     self.nextDirection = nil;
     self.currentLane = nil;
+    self.nativeCurrentLocationButton = nil;
     if (self.nativeLocButtonHidden) {
         self.nativeLocButtonHidden = NO;
         if ([self.delegate respondsToSelector:@selector(bridgeDidChangeNativeLocButtonHidden:)]) {
@@ -1143,6 +1160,7 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
             if (target != view) {
                 if (!target.hidden) { target.hidden = YES; }
                 if (target.userInteractionEnabled) { target.userInteractionEnabled = NO; }
+                self.nativeCurrentLocationButton = target;
                 hidAny = YES;
                 continue;
             }
@@ -1152,6 +1170,71 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
         }
     }
     return hidAny;
+}
+
+#pragma mark - Recenter ("현위치로")
+
+/// 라벨이 "현위치로"인 버튼(또는 그 라벨을 품은 UIControl)을 찾습니다.
+- (UIControl *)currentLocationControlInView:(UIView *)view depth:(NSInteger)depth {
+    if (view == nil || depth > 12) { return nil; }
+    for (UIView *sub in view.subviews) {
+        if ([self viewLooksLikeCurrentLocationButton:sub]) {
+            UIView *candidate = sub;
+            while (candidate != nil && candidate != view) {
+                if ([candidate isKindOfClass:[UIControl class]]) {
+                    return (UIControl *)candidate;
+                }
+                candidate = candidate.superview;
+            }
+        }
+        UIControl *found = [self currentLocationControlInView:sub depth:depth + 1];
+        if (found != nil) { return found; }
+    }
+    return nil;
+}
+
+- (void)recenterMap {
+    KNNaviView *nv = (KNNaviView *)self.naviView;
+    if (nv == nil) {
+        [self writeLog:@"현위치로: 길안내 중이 아니라 되돌릴 지도가 없습니다"];
+        return;
+    }
+    KNNaviMapView *mapView = nv.mapView;
+
+    // 1) 숨겨 둔 카카오 원본 "현위치로" 버튼이 UIControl 이면 실제 터치 이벤트를 그대로 보냅니다.
+    UIControl *nativeControl = [self currentLocationControlInView:nv depth:0];
+    if (nativeControl == nil) {
+        UIView *candidate = self.nativeCurrentLocationButton;
+        while (candidate != nil && candidate != nv) {
+            if ([candidate isKindOfClass:[UIControl class]]) {
+                nativeControl = (UIControl *)candidate;
+                break;
+            }
+            candidate = candidate.superview;
+        }
+    }
+    BOOL firedNativeButton = NO;
+    if (nativeControl != nil) {
+        [nativeControl sendActionsForControlEvents:UIControlEventTouchUpInside];
+        firedNativeButton = YES;
+    }
+
+    // 2) 원본 버튼이 제스처 기반이거나 찾지 못해도 확실히 돌아오도록 KNNaviMapView 의 내부
+    //    현위치 복귀 API 를 함께 호출합니다. (지도 이동 상태를 먼저 풀고 → 현위치 시점으로 이동)
+    BOOL calledMapAPI = NO;
+    if ([mapView respondsToSelector:@selector(mapStateNone)]) {
+        [mapView mapStateNone];
+    }
+    if ([mapView respondsToSelector:@selector(goToCurPos)]) {
+        [mapView goToCurPos];
+        calledMapAPI = YES;
+    } else if ([nv respondsToSelector:@selector(goToCurPos)]) {
+        [nv goToCurPos];
+        calledMapAPI = YES;
+    }
+
+    [self writeLog:[NSString stringWithFormat:@"현위치로 복귀 요청 (nativeButton=%@, mapAPI=%@)",
+                    firedNativeButton ? @"YES" : @"NO", calledMapAPI ? @"YES" : @"NO"]];
 }
 
 #pragma mark - Turn-by-turn / lane guide

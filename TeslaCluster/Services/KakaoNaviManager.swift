@@ -456,6 +456,13 @@ final class KakaoNaviManager: NSObject, ObservableObject {
         resetGuidanceState(clearDestination: true)
     }
 
+    /// 가로 주행 HUD 의 다크 "현위치로" 버튼: 지도를 현위치·안내 시점으로 되돌립니다.
+    /// (숨겨 둔 카카오 원본 "현위치로" 버튼 터치 + KNNaviMapView 내부 현위치 복귀 API)
+    func recenterMap() {
+        appendLog("현위치로 복귀")
+        bridge.recenterMap()
+    }
+
     // MARK: - Route options (세로 경로 선택 화면 — 실제 KNSDK 경로 계산)
 
     /// 현재 위치 → place(·경유지)까지의 5개 경로 옵션을 실제 KNSDK 로 계산합니다.

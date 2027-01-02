@@ -638,6 +638,9 @@ final class ClusterWebBridge: NSObject, ObservableObject {
             handleRouteOptionsRequest(body)
         case "stopNavigation":
             navi?.stopGuidance()
+        case "recenterMap":
+            // 가로 주행 HUD 의 다크 "현위치로" 버튼 → 숨겨 둔 카카오 현위치로 버튼/내부 API 로 복귀
+            navi?.recenterMap()
         case "search":
             let query = (body["query"] as? String) ?? ""
             navi?.search(query)

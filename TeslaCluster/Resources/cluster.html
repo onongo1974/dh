@@ -1190,6 +1190,15 @@
     .gear-btn:hover {
       background: rgba(38, 45, 58, 0.92);
     }
+    /* 가로 주행: 카카오 기본 "현위치로" 버튼을 숨긴 자리를 대신하는 다크 조준점 버튼.
+       우측 상단 BLE·검색·설정 알약 바로 왼쪽에 붙어 barRect(hitTest) 안에 함께 들어갑니다. */
+    .locate-btn {
+      color: #93c5fd;
+    }
+    .locate-btn:active {
+      background: rgba(59, 130, 246, 0.28);
+      border-color: rgba(96, 165, 250, 0.65);
+    }
 
     /* ---------- 앱 내 설정 드로어 (⚙️ 클릭 시 미리보기) ---------- */
     .settings-drawer {
@@ -2196,6 +2205,58 @@
     }
     .p-go-btn:active { transform: scale(0.95); }
 
+    /* ---------- 앱 모드 세로 경로 선택: 기본 펼침 5개 카드 한눈에 + 가운데 빈 공간 제거 ----------
+       · 요약 카드(p-route-apphead) 아래에서 하단 시트가 바로 이어지고, 남는 세로 공간을
+         5개 카드가 똑같이 나눠 채워 스크롤 없이 전부 보입니다.
+       · 회색 손잡이를 내리면(.sheet-down) 기존처럼 하단 38% + 내부 스크롤로 접힙니다. */
+    body.app-mode .p-route-map {
+      position: relative;
+      inset: auto;
+      width: auto;
+      height: auto;
+      flex: 0 0 auto;
+      margin: 58px 12px 0;
+      background: transparent;
+      z-index: 5;
+    }
+    body.app-mode .p-route-apphead {
+      position: static;
+      left: auto;
+      right: auto;
+      top: auto;
+    }
+    /* 상단 바(현위치 → 목적지)와 큰 목적지명이 이미 있어 중복되는 한 줄은 숨겨 요약 카드를 다듬습니다. */
+    body.app-mode .p-ah-od { display: none; }
+    body.app-mode .p-route-sheet {
+      position: static;
+      left: auto;
+      right: auto;
+      bottom: auto;
+      flex: 1 1 auto;
+      height: auto;
+      max-height: none;
+      min-height: 0;
+      margin-top: 10px;
+      transition: none;
+    }
+    body.app-mode .p-route-cards { gap: 10px; }
+    body.app-mode .p-route-screen:not(.sheet-down) .p-route-cards .p-rcard {
+      flex: 1 1 0;
+      min-height: 62px;
+    }
+    body.app-mode .p-route-screen.sheet-down .p-route-map {
+      height: auto;
+    }
+    body.app-mode .p-route-screen.sheet-down .p-route-sheet {
+      flex: 0 0 38%;
+      height: 38%;
+      max-height: 38%;
+      margin-top: auto;
+    }
+    body.app-mode .p-route-screen.sheet-down .p-route-cards .p-rcard {
+      flex: 0 0 auto;
+    }
+
     /* ---------- 세로 검색 중 기존 안내 유지 배너 ---------- */
     .p-active-nav-banner {
       display: none;
@@ -2570,8 +2631,15 @@
             <!-- 도어 열림 배지 -->
             <div class="door-alert" id="doorAlert">⚠ 도어 · 트렁크 열림 감지</div>
 
-            <!-- 우측 상단 BLE + 검색 + 설정 버튼 -->
+            <!-- 우측 상단 현위치로 + BLE + 검색 + 설정 버튼 -->
             <div class="top-right-bar hud-right-pad">
+              <button class="gear-btn locate-btn" id="btnRecenter" type="button" title="현위치로" aria-label="현위치로">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="7" />
+                  <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+                  <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                </svg>
+              </button>
               <div class="ble-pill" id="uiBlePill">
                 <span class="ble-dot"></span>
                 <span id="uiBleText">BLE</span>
@@ -2938,10 +3006,19 @@
       if (!APP_MODE) return;
       let barRect = null;
       if (!isPortraitMode) {
-        const bar = document.querySelector('.top-right-bar');
-        if (bar) {
-          const r = bar.getBoundingClientRect();
-          if (r.width > 0 && r.height > 0) barRect = { x: r.left, y: r.top, w: r.width, h: r.height };
+        // 우측 상단 알약(.top-right-bar)과 그 왼쪽의 새 "현위치로" 버튼을 모두 터치 영역에 포함합니다.
+        const rects = [];
+        [document.querySelector('.top-right-bar'), $('btnRecenter')].forEach((el) => {
+          if (!el) return;
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) rects.push(r);
+        });
+        if (rects.length > 0) {
+          const left = Math.min.apply(null, rects.map((r) => r.left));
+          const top = Math.min.apply(null, rects.map((r) => r.top));
+          const right = Math.max.apply(null, rects.map((r) => r.left + r.width));
+          const bottom = Math.max.apply(null, rects.map((r) => r.top + r.height));
+          barRect = { x: left, y: top, w: right - left, h: bottom - top };
         }
       }
       const modal = $('searchModal');
@@ -2951,6 +3028,20 @@
         portrait: !!isPortraitMode,
         overlayOpen: !!(modal && modal.classList.contains('open')) || !!(drawer && drawer.classList.contains('open')),
         barRect,
+      });
+    }
+
+    // 가로 주행: 다크 "현위치로" 버튼 → Swift(recenterMap) → 카카오 KNNaviView 현위치 복귀.
+    const btnRecenter = $('btnRecenter');
+    if (btnRecenter) {
+      btnRecenter.addEventListener('click', () => {
+        const sent = bridgeSend('recenterMap');
+        btnRecenter.classList.add('active');
+        setTimeout(() => btnRecenter.classList.remove('active'), 350);
+        if (!sent) {
+          // PC 미리보기(브리지 없음)에서는 버튼 동작만 확인합니다.
+          updateClock();
+        }
       });
     }
 
@@ -4047,7 +4138,11 @@
       if (won == null || !isFinite(Number(won)) || Number(won) < 0) return '확인 불가';
       const value = Math.round(Number(won));
       if (value === 0) return '무료';
-      return `${String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}원`;
+      // 2027년 유료도로법 시행령: 전기차 통행료 20% 감면(2028년 종료 예정).
+      // 카카오 KNSDK totalCost 는 할인 전 1종 정상요금이므로, 테슬라(전기차)는 20% 할인가를
+      // 100원 단위로 반올림해 표시합니다. 예: 12,000원 → EV 9,600원.
+      const ev = Math.round(value * 0.8 / 100) * 100;
+      return `EV ${String(ev).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}원`;
     }
 
     function loadingRouteOptions() {
