@@ -10,6 +10,13 @@
 //    - <KNSDK/KNSafety.h>       : KNSafety, KNSafety_Camera(speedLimit, isVariableSpeedLimit, onViolation), KNSafety_Section
 //    - <KNSDK/KNGuide_Safety.h> : KNGuide_Safety.safetiesOnGuide
 //    - <KNSDK/KNTrip.h>         : KNTrip(GuidanceExtension: remainDist, remainTime, remainCost)
+//    - <KNSDK/KNRoute.h>        : KNRoute(routePolylineWGS84 — WGS84 경로 좌표 배열)
+//      · build-20: KNSDK 1.12.22 바이너리에서 -[KNRoute routePolylineWGS84] 구현을 확인했습니다.
+//        반환 배열의 각 원소는 NSDictionary @{@"x": 경도(double), @"y": 위도(double), @"trfSt": 교통상태(int)}.
+//        세로 경로 선택 화면의 실제 지도(MKMapView)에 이 실제 좌표만 그립니다. (가짜 곡선 금지)
+//      · build-20: 가로 주행 화면 우하단의 흰색 카카오 경로 요약/비교 카드는 KNSDK 내장 뷰
+//        (KNDestInfoView·KNDestInfoCellView·KNMultiRouteView·KNRouteChangeView 및 "분·km·원" 텍스트를 함께
+//        가진 소형 카드)라서 hideBuiltInOverlays 가 지도·3D 버튼·경로선은 건드리지 않고 그것만 숨깁니다.
 //
 
 #import "KakaoNaviBridge.h"
@@ -128,6 +135,9 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 @property (nonatomic, assign) BOOL nativeLocButtonHidden;
 /// 라벨 문구로 찾아 숨긴 카카오 원본 "현위치로" 컨트롤(약한 참조). recenterMap 에서 재사용합니다.
 @property (nonatomic, weak, nullable) UIView *nativeCurrentLocationButton;
+/// build-20: 가로 주행 화면에서 숨긴 카카오 내장 경로 요약/비교 카드(흰색 카드) 약한 참조 + 로그용 클래스 이름.
+@property (nonatomic, weak, nullable) UIView *nativeRouteSummaryCard;
+@property (nonatomic, copy, nullable) NSString *nativeRouteSummaryCardName;
 
 @property (nonatomic, assign) BOOL fallbackStartValid;
 @property (nonatomic, assign) double fallbackLatitude;
@@ -753,6 +763,69 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 
 #pragma mark - Route options (실제 KNSDK 경로 계산)
 
+/// KNSDK `-[KNRoute routePolylineWGS84]` 가 돌려주는 좌표 배열을 지도(MKMapView)용 [[lat, lng], ...] 로 정규화합니다.
+/// - KNSDK 1.12.22 바이너리 확인: 각 원소는 NSDictionary @{@"x": 경도(double), @"y": 위도(double), @"trfSt": 교통상태(int)}.
+/// - x/y 순서를 대한민국 좌표 범위(경도 124~133, 위도 33~39.5)로 검증해 잘못된 값은 버립니다.
+/// - 원본 그대로는 수천 점이라 JSON 이 커지므로 최대 maxPoints 개로 균등 샘플링합니다. (첫 점·끝 점 유지)
+static NSArray<NSArray<NSNumber *> *> *MyNvDownsampleRoutePolyline(NSArray *raw, NSUInteger maxPoints) {
+    if (![raw isKindOfClass:[NSArray class]] || maxPoints < 2) { return @[]; }
+    NSArray *items = (NSArray *)raw;
+    if (items.count == 0) { return @[]; }
+    NSMutableArray<NSArray<NSNumber *> *> *points = [NSMutableArray arrayWithCapacity:items.count];
+    for (id item in items) {
+        double a = 0.0;
+        double b = 0.0;
+        if ([item isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *dict = (NSDictionary *)item;
+            id xValue = dict[@"x"];
+            id yValue = dict[@"y"];
+            if (![xValue isKindOfClass:[NSNumber class]] && ![xValue isKindOfClass:[NSString class]]) { continue; }
+            if (![yValue isKindOfClass:[NSNumber class]] && ![yValue isKindOfClass:[NSString class]]) { continue; }
+            a = [(NSNumber *)xValue doubleValue];
+            b = [(NSNumber *)yValue doubleValue];
+        } else if ([item isKindOfClass:[NSArray class]]) {
+            NSArray *pair = (NSArray *)item;
+            if (pair.count < 2) { continue; }
+            a = [(NSNumber *)pair[0] doubleValue];
+            b = [(NSNumber *)pair[1] doubleValue];
+        } else {
+            continue;
+        }
+        BOOL aIsLng = (a >= 124.0 && a <= 133.0);
+        BOOL aIsLat = (a >= 33.0 && a <= 39.5);
+        BOOL bIsLng = (b >= 124.0 && b <= 133.0);
+        BOOL bIsLat = (b >= 33.0 && b <= 39.5);
+        double lat = 0.0;
+        double lng = 0.0;
+        if (aIsLng && bIsLat) {
+            lng = a; lat = b;
+        } else if (bIsLng && aIsLat) {
+            lng = b; lat = a;
+        } else {
+            continue;
+        }
+        // 소수점 5자리(약 1m)로 반올림해 JSON 크기를 줄입니다.
+        [points addObject:@[@(round(lat * 1e5) / 1e5), @(round(lng * 1e5) / 1e5)]];
+    }
+    if (points.count == 0) { return @[]; }
+    if (points.count <= maxPoints) { return [points copy]; }
+    NSMutableArray<NSArray<NSNumber *> *> *sampled = [NSMutableArray arrayWithCapacity:maxPoints];
+    double step = (double)(points.count - 1) / (double)(maxPoints - 1);
+    NSInteger lastIndex = -1;
+    for (NSUInteger i = 0; i < maxPoints; i++) {
+        NSInteger idx = (NSInteger)llround(step * (double)i);
+        if (idx < 0) { idx = 0; }
+        if (idx >= (NSInteger)points.count) { idx = (NSInteger)points.count - 1; }
+        if (idx == lastIndex) { continue; }
+        [sampled addObject:points[(NSUInteger)idx]];
+        lastIndex = idx;
+    }
+    if (lastIndex != (NSInteger)points.count - 1) {
+        [sampled addObject:points[points.count - 1]];
+    }
+    return [sampled copy];
+}
+
 - (void)requestRouteOptionsToPlace:(KakaoNaviPlace *)place
                         viaPlaces:(NSArray<KakaoNaviPlace *> * _Nullable)viaPlaces
                        completion:(void (^)(NSArray<NSDictionary<NSString *, id> *> * _Nullable, NSString * _Nullable))completion {
@@ -834,11 +907,15 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
                         SInt32 dist = route.totalDist;
                         SInt32 time = route.totalTime;
                         SInt32 cost = route.totalCost;
+                        // build-20: 세로 경로 선택 화면의 실제 지도(MKMapView)에 그릴 실제 경로 좌표.
+                        // KNSDK KNRoute.routePolylineWGS84 (WGS84) 만 사용하며, 실패/빈 값이면 빈 배열입니다.
+                        NSArray<NSArray<NSNumber *> *> *polyline = MyNvDownsampleRoutePolyline([route routePolylineWGS84], 140);
                         [results addObject:@{
                             @"key": key,
                             @"distanceM": @(MAX(0, dist)),
                             @"timeS": @(MAX(0, time)),
-                            @"tollWon": @(MAX(-1, cost))
+                            @"tollWon": @(MAX(-1, cost)),
+                            @"polyline": polyline
                         }];
                     } else {
                         failCount += 1;
@@ -1078,6 +1155,8 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     self.nextDirection = nil;
     self.currentLane = nil;
     self.nativeCurrentLocationButton = nil;
+    self.nativeRouteSummaryCard = nil;
+    self.nativeRouteSummaryCardName = nil;
     if (self.nativeLocButtonHidden) {
         self.nativeLocButtonHidden = NO;
         if ([self.delegate respondsToSelector:@selector(bridgeDidChangeNativeLocButtonHidden:)]) {
@@ -1124,6 +1203,106 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
             [self.delegate bridgeDidChangeNativeLocButtonHidden:hidCurrentLocationButton];
         }
     }
+    // build-20: 우하단 흰색 카카오 경로 요약/비교 카드(예: "16분 · 9.5km · 3,100원")를 숨깁니다.
+    // 지도(mapView)·마커·3D 버튼·경로선은 건드리지 않고, 해당 카드만 숨깁니다.
+    [self hideRouteSummaryCardsInView:nv depth:0];
+}
+
+#pragma mark - Route summary / compare card masking (build-20)
+
+/// 가로 주행 화면 우하단에 뜨는 카카오 내장 흰색 카드(경로 요약/비교)인지 클래스 이름으로 판별합니다.
+/// - KNSDK 1.12.22 ObjC 클래스 목록에서 확인: KNDestInfoView / KNDestInfoCellView (현재경로·대안경로 요약),
+///   KNMultiRouteView (다중 경로 요약 팝업), KNRouteChangeView (경로 변경 카드).
+- (BOOL)viewIsRouteSummaryCardClass:(UIView *)view {
+    if (view == nil) { return NO; }
+    static NSSet<NSString *> *names = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        names = [NSSet setWithArray:@[@"KNDestInfoView", @"KNDestInfoCellView", @"KNMultiRouteView", @"KNRouteChangeView"]];
+    });
+    for (Class cls = [view class]; cls != nil && cls != [UIView class]; cls = [cls superclass]) {
+        NSString *name = NSStringFromClass(cls);
+        if (name.length > 0 && [names containsObject:name]) { return YES; }
+    }
+    return NO;
+}
+
+- (void)collectTextsInView:(UIView *)view into:(NSMutableArray<NSString *> *)texts depth:(NSInteger)depth {
+    if (view == nil || depth > 5 || texts.count >= 48) { return; }
+    if (view.accessibilityLabel.length > 0) { [texts addObject:view.accessibilityLabel]; }
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)view;
+        if (label.text.length > 0) { [texts addObject:label.text]; }
+    } else if ([view isKindOfClass:[UIButton class]]) {
+        UIButton *button = (UIButton *)view;
+        if (button.currentTitle.length > 0) { [texts addObject:button.currentTitle]; }
+        if (button.titleLabel.text.length > 0) { [texts addObject:button.titleLabel.text]; }
+    }
+    for (UIView *sub in view.subviews) {
+        [self collectTextsInView:sub into:texts depth:depth + 1];
+    }
+}
+
+/// 흰 배경 소형 카드 안에 "N분" + "N.Nkm" + "N원" 텍스트가 함께 있는지로 경로 요약 카드를 판별합니다.
+/// (지도 자체·3D 버튼("3D")·현위치로 버튼("현위치로")·풀스크린 컨테이너는 크기/문구 조건에서 제외됩니다.)
+- (BOOL)viewLooksLikeRouteSummaryCard:(UIView *)view {
+    if (view == nil || view.hidden) { return NO; }
+    if (self.naviView != nil && view == ((KNNaviView *)self.naviView).mapView) { return NO; }
+    CGSize size = view.bounds.size;
+    if (size.width <= 0 || size.height <= 0) { return NO; }
+    if (size.width > 420.0 || size.height > 220.0) { return NO; }
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    [self collectTextsInView:view into:texts depth:0];
+    if (texts.count == 0) { return NO; }
+    BOOL hasMinute = NO;
+    BOOL hasKm = NO;
+    BOOL hasWon = NO;
+    BOOL has3D = NO;
+    for (NSString *text in texts) {
+        if ([text containsString:@"현위치로"] || [text containsString:@"내 위치"]) { return NO; }
+        if ([text rangeOfString:@"분"].location != NSNotFound) { hasMinute = YES; }
+        if ([text rangeOfString:@"km" options:NSCaseInsensitiveSearch].location != NSNotFound) { hasKm = YES; }
+        if ([text rangeOfString:@"원"].location != NSNotFound) { hasWon = YES; }
+        if ([text rangeOfString:@"3D"].location != NSNotFound) { has3D = YES; }
+    }
+    if (has3D) { return NO; }
+    return hasMinute && hasKm && hasWon;
+}
+
+/// KNNaviView 하위 트리에서 카카오 내장 경로 요약/비교 카드만 찾아 숨깁니다. (지도·마커·3D 버튼·경로선 보존)
+/// - 클래스 이름 우선, 없으면 "분 + km + 원" 텍스트를 가진 소형 카드 휴리스틱.
+/// - 카드를 감싸는 작은 래퍼가 있으면 그 래퍼까지 숨겨 배경 테두리가 남지 않게 합니다. (mapView 자체는 절대 숨기지 않음)
+- (BOOL)hideRouteSummaryCardsInView:(UIView *)view depth:(NSInteger)depth {
+    if (view == nil || depth > 16) { return NO; }
+    UIView *mapView = (self.naviView != nil) ? ((KNNaviView *)self.naviView).mapView : nil;
+    if (self.naviView != nil && view != self.naviView && view != mapView) {
+        if ([self viewIsRouteSummaryCardClass:view] || [self viewLooksLikeRouteSummaryCard:view]) {
+            UIView *target = view;
+            while (target.superview != nil && target.superview != self.naviView && target.superview != mapView) {
+                UIView *parent = target.superview;
+                CGSize parentSize = parent.bounds.size;
+                if (parentSize.width <= 0 || parentSize.height <= 0) { break; }
+                if (parentSize.width > 460.0 || parentSize.height > 260.0) { break; }
+                if (parent.hidden) { break; }
+                target = parent;
+            }
+            BOOL wasHidden = target.hidden;
+            if (!target.hidden) { target.hidden = YES; }
+            if (target.userInteractionEnabled) { target.userInteractionEnabled = NO; }
+            self.nativeRouteSummaryCard = target;
+            NSString *className = NSStringFromClass([view class]);
+            if (!wasHidden && className.length > 0 && ![self.nativeRouteSummaryCardName isEqualToString:className]) {
+                self.nativeRouteSummaryCardName = className;
+                [self writeLog:[NSString stringWithFormat:@"카카오 내장 경로 요약 카드 숨김: %@", className]];
+            }
+            return YES;
+        }
+    }
+    BOOL hidAny = NO;
+    for (UIView *sub in view.subviews) {
+        if ([self hideRouteSummaryCardsInView:sub depth:depth + 1]) { hidAny = YES; }
+    }
+    return hidAny;
 }
 
 - (BOOL)viewLooksLikeCurrentLocationButton:(UIView *)view {

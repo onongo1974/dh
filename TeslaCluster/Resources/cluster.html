@@ -1933,16 +1933,22 @@
       box-shadow: 0 6px 16px rgba(37, 99, 235, 0.42);
     }
     .p-map-callout.picked .co-tag { color: #dbeafe; }
+    /* build-20: 손잡이 + '실시간' 탭 줄 전체가 드래그 터치 영역(최소 44px)입니다. */
     .p-sheet-grab-btn {
       display: flex;
+      flex-direction: column;
+      align-items: stretch;
       justify-content: center;
-      align-items: center;
-      padding: 6px 0 4px;
+      gap: 5px;
+      min-height: 44px;
+      padding: 4px 0 2px;
       border: none;
       background: transparent;
       cursor: grab;
       touch-action: none;
       flex-shrink: 0;
+      -webkit-user-select: none;
+      user-select: none;
     }
     .p-sheet-grab-btn:active { cursor: grabbing; }
 
@@ -1971,11 +1977,11 @@
       max-height: 38%;
     }
     .p-sheet-grab {
-      width: 36px;
-      height: 4px;
+      width: 44px;
+      height: 5px;
       border-radius: 999px;
-      background: #475569;
-      margin: 0 auto 2px;
+      background: #64748b;
+      margin: 0 auto;
       flex-shrink: 0;
     }
     .p-sheet-tabs {
@@ -2205,57 +2211,113 @@
     }
     .p-go-btn:active { transform: scale(0.95); }
 
-    /* ---------- 앱 모드 세로 경로 선택: 기본 펼침 5개 카드 한눈에 + 가운데 빈 공간 제거 ----------
-       · 요약 카드(p-route-apphead) 아래에서 하단 시트가 바로 이어지고, 남는 세로 공간을
-         5개 카드가 똑같이 나눠 채워 스크롤 없이 전부 보입니다.
-       · 회색 손잡이를 내리면(.sheet-down) 기존처럼 하단 38% + 내부 스크롤로 접힙니다. */
-    body.app-mode .p-route-map {
-      position: relative;
-      inset: auto;
-      width: auto;
-      height: auto;
-      flex: 0 0 auto;
-      margin: 58px 12px 0;
-      background: transparent;
-      z-index: 5;
-    }
-    body.app-mode .p-route-apphead {
-      position: static;
-      left: auto;
-      right: auto;
-      top: auto;
-    }
-    /* 상단 바(현위치 → 목적지)와 큰 목적지명이 이미 있어 중복되는 한 줄은 숨겨 요약 카드를 다듬습니다. */
-    body.app-mode .p-ah-od { display: none; }
-    body.app-mode .p-route-sheet {
-      position: static;
-      left: auto;
-      right: auto;
-      bottom: auto;
-      flex: 1 1 auto;
-      height: auto;
-      max-height: none;
-      min-height: 0;
-      margin-top: 10px;
-      transition: none;
-    }
-    body.app-mode .p-route-cards { gap: 10px; }
-    body.app-mode .p-route-screen:not(.sheet-down) .p-route-cards .p-rcard {
-      flex: 1 1 0;
-      min-height: 62px;
-    }
-    body.app-mode .p-route-screen.sheet-down .p-route-map {
-      height: auto;
-    }
-    body.app-mode .p-route-screen.sheet-down .p-route-sheet {
-      flex: 0 0 38%;
-      height: 38%;
-      max-height: 38%;
-      margin-top: auto;
-    }
-    body.app-mode .p-route-screen.sheet-down .p-route-cards .p-rcard {
-      flex: 0 0 auto;
-    }
+    /* ---------- 앱 모드 세로 경로 선택: 실제 지도(위) + 컴팩트 5개 카드(아래) + GPU 드래그 시트 ----------
+   · 위쪽 ~56%: 네이티브 MKMapView 실제 지도(웹뷰 배경 투명, body.native-route-map) 위에
+     상단바와 슬림한 한 줄 요약만 떠 있습니다. (가짜 SVG 곡선은 계속 숨김 — 실제 KNSDK 경로 좌표만)
+   · 아래쪽 ~40%: 컴팩트 카드 5개(카드당 ~57pt) 시트.
+   · 시트는 height 애니메이션(리플로우) 대신 transform: translate3d 로 손가락을 1:1 추적합니다. */
+body.app-mode .p-route-screen {
+  background: #0b0f17;
+  /* 홈 인디케이터(safe-area-bottom)까지 시트가 화면 끝까지 차도록 아래 여백만큼 아래로 늘입니다. */
+  margin-bottom: calc(-1 * max(10px, env(safe-area-inset-bottom, 0px)));
+}
+body.app-mode.native-route-map .portrait-screen,
+body.app-mode.native-route-map .p-route-screen {
+  background: transparent !important;
+}
+body.app-mode .p-route-map {
+  position: relative;
+  inset: auto;
+  width: auto;
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  background: transparent;
+  z-index: 5;
+}
+/* 지도 위에 뜨는 슬림 한 줄 요약 (상단바 바로 아래) */
+body.app-mode .p-route-apphead {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 56px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgba(11, 15, 23, 0.82);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  z-index: 7;
+}
+body.app-mode .p-ah-kicker,
+body.app-mode .p-ah-od,
+body.app-mode .p-ah-dest { display: none; }
+body.app-mode .p-ah-summary {
+  margin-top: 0;
+  min-height: 24px;
+  gap: 7px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  align-items: center;
+}
+body.app-mode .p-ah-tag { font-size: 11px; padding: 2px 8px; flex-shrink: 0; }
+body.app-mode .p-ah-time { font-size: 18px; white-space: nowrap; }
+body.app-mode .p-ah-meta { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.app-mode .p-ah-loading { font-size: 13px; }
+body.app-mode .portrait-screen .p-route-sheet {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  flex: 0 0 auto;
+  /* 펼침: 화면 높이의 40% + 하단 safe-area. 접힘은 JS 가 translate3d 로 17.5vh 만큼 내립니다(보이는 높이 ~26%). */
+  height: calc(40vh + max(10px, env(safe-area-inset-bottom, 0px)));
+  max-height: none;
+  min-height: 0;
+  margin-top: 0;
+  padding: 6px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  gap: 0;
+  z-index: 8;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+  transform: translate3d(0, 0px, 0);
+}
+body.app-mode .p-route-screen.sheet-down .p-route-map {
+  height: auto;
+}
+/* 기본 .p-route-screen.sheet-down .p-route-sheet(height:38%) 보다 우선하도록 specificity 를 높여
+   앱 모드에서는 높이를 그대로 두고 transform 만으로 접습니다. */
+body.app-mode .p-route-screen.sheet-down .p-route-sheet {
+  height: calc(40vh + max(10px, env(safe-area-inset-bottom, 0px)));
+  max-height: none;
+  transform: translate3d(0, 17.5vh, 0);
+}
+body.app-mode .p-route-screen.sheet-dragging .p-route-sheet {
+  transition: none;
+}
+body.app-mode .p-sheet-grab-btn {
+  margin: 0 -4px;
+}
+body.app-mode .p-route-cards {
+  gap: 6px;
+  padding-bottom: 0;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+body.app-mode .p-route-screen .p-route-cards .p-rcard {
+  flex: 1 1 0;
+  min-height: 54px;
+  padding: 7px 11px;
+}
+body.app-mode .p-route-screen .p-go-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  font-size: 19px;
+}
+body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
 
     /* ---------- 세로 검색 중 기존 안내 유지 배너 ---------- */
     .p-active-nav-banner {
@@ -2844,12 +2906,13 @@
             </div>
 
             <div class="p-route-sheet" id="pRouteSheet">
-              <button class="p-sheet-grab-btn" id="pSheetGrab" type="button" title="탭하거나 드래그하여 지도 크기 조절">
+              <!-- build-20: 손잡이 + '실시간' 탭 줄 전체가 드래그 터치 영역(최소 44px) -->
+              <div class="p-sheet-grab-btn" id="pSheetGrab" role="button" tabindex="0" aria-label="탭하거나 드래그하여 경로 목록 크기 조절" title="탭하거나 드래그하여 지도 크기 조절">
                 <span class="p-sheet-grab"></span>
-              </button>
-              <div class="p-sheet-tabs">
-                <span class="p-stab active">실시간</span>
-                <span class="p-stab p-stab-demo">어린이 안심</span>
+                <div class="p-sheet-tabs">
+                  <span class="p-stab active">실시간</span>
+                  <span class="p-stab p-stab-demo">어린이 안심</span>
+                </div>
               </div>
               <div class="p-route-cards" id="pRouteCards"></div>
             </div>
@@ -4030,6 +4093,12 @@
       setNativeLocButtonHidden(hidden) {
         document.body.classList.toggle('native-loc-hidden', !!hidden);
       },
+      // build-20: 세로 경로 선택 화면에서 실제 지도(MKMapView)가 켜졌을 때만 웹뷰 배경을 투명으로 비웁니다.
+      // (KNSDK 실제 경로 좌표가 도착하기 전에는 켜지지 않으므로 가짜 지도는 보이지 않습니다.)
+      setNativeRouteMap(on) {
+        nativeRouteMapReady = !!on;
+        applyNativeRouteMapClass();
+      },
       openRoutePreview(dest) {
         if (!dest) return;
         const item = {
@@ -4098,9 +4167,52 @@
       return m ? `${h}시간 ${m}분` : `${h}시간`;
     }
 
+    // build-20: 세로 경로 선택 화면의 실제 지도(MKMapView, Swift) ↔ 웹뷰 상태
+    // · nativeRouteMapReady: Swift 가 실제 경로 좌표로 MKMapView 를 켰다고 알려 줄 때만 true
+    // · sendRouteMapState: 지도 영역(mapRect, 시트 위쪽)·시트 상단(sheetTop)·상단바 버튼 영역을 Swift 에 전달
+    let nativeRouteMapReady = false;
+    function applyNativeRouteMapClass() {
+      const routeActive = !!($('pRouteView') && $('pRouteView').classList.contains('active'));
+      document.body.classList.toggle('native-route-map', !!(APP_MODE && nativeRouteMapReady && routeActive && isPortraitMode));
+    }
+    function sendRouteMapState() {
+      if (!APP_MODE) return;
+      const routeView = $('pRouteView');
+      const routeActive = !!(routeView && routeView.classList.contains('active'));
+      let sheetTopPx = 0;
+      if (pRouteSheet && pRouteSheet.getBoundingClientRect) {
+        const sr = pRouteSheet.getBoundingClientRect();
+        sheetTopPx = Math.max(0, Math.round(sr.top || 0));
+      }
+      let topBarRect = null;
+      const topbar = document.querySelector('.p-route-topbar');
+      if (topbar && topbar.getBoundingClientRect) {
+        const tr = topbar.getBoundingClientRect();
+        if (tr.width > 0 && tr.height > 0) topBarRect = { x: tr.left, y: tr.top, w: tr.width, h: tr.height };
+      }
+      // 한 줄 요약(p-route-apphead) 아래 끝까지가 지도 위 오버레이가 차지하는 높이입니다.
+      let topInset = 0;
+      const apphead = $('pRouteAppHead');
+      if (apphead && apphead.getBoundingClientRect) {
+        const ar = apphead.getBoundingClientRect();
+        if (ar.height > 0) topInset = Math.max(0, Math.round(ar.bottom || 0));
+      }
+      const mapRect = { x: 0, y: 0, w: window.innerWidth || 0, h: Math.max(0, sheetTopPx - 1) };
+      bridgeSend('routeMapState', {
+        visible: !!(routeActive && isPortraitMode),
+        mapRect,
+        topBarRect,
+        sheetTop: sheetTopPx,
+        topInset,
+        sheetDown: !!(pRouteScreen && pRouteScreen.classList.contains('sheet-down'))
+      });
+    }
+
     function showPortraitStep(step) {
       $('pSearchView').classList.toggle('active', step === 'search');
       $('pRouteView').classList.toggle('active', step === 'route');
+      applyNativeRouteMapClass();
+      sendRouteMapState();
     }
 
     // 세로 경로 선택 카드 5종. 실제 거리·시간·통행료는 카카오 KNSDK(KNTrip routeWithPriority:)가 계산한
@@ -4165,8 +4277,7 @@
       pickingVia = false;
       $('pSearchInput').placeholder = '목적지, 도로명, 충전소 검색';
       $('pRouteDestName').textContent = item.via ? `${item.name} · 경유 ${item.via.name}` : item.name;
-      const routeScreen = document.querySelector('.p-route-screen');
-      if (routeScreen) routeScreen.classList.remove('sheet-down');
+      resetSheetState();
       showPortraitStep('route');
       requestRouteOptionsForSelected();
     }
@@ -4311,27 +4422,159 @@
         $('pCalloutRec').style.display = key === 'rec' ? 'none' : 'block';
       }
       updatePortraitRouteSummary();
+      // build-20: 실제 지도(MKMapView)의 파랑 강조 경로·맞춤을 선택한 옵션으로 바꿉니다.
+      if (APP_MODE) bridgeSend('selectRouteOption', { key });
     }
 
-    // 바텀시트 손잡이: 탭 또는 상하 드래그로 5개 목록 슬라이딩
+    // 바텀시트 손잡이(build-20): 손가락을 1:1 로 따라오는 GPU(translate3d) 드래그 + 이동거리·속도 기반 스냅.
+    // · height 애니메이션(레이아웃 리플로우)을 쓰지 않고 transform: translate3d(0, Ypx, 0) 만 갱신합니다.
+    // · 드래그 중에는 transition: none, 손을 놓으면 iOS 바텀시트 곡선(0.34s cubic-bezier(0.22,1,0.36,1))으로 스냅.
+    // · 접힌 상태에서도 #pRouteCards 가 마지막 카드까지 스크롤되도록 padding-bottom 을 스냅 오프셋만큼 보정합니다.
     const pRouteScreen = document.querySelector('.p-route-screen');
     const pSheetGrab = $('pSheetGrab');
-    let sheetDragStartY = null;
-    pSheetGrab.addEventListener('pointerdown', (e) => {
-      sheetDragStartY = e.clientY;
-      pSheetGrab.setPointerCapture(e.pointerId);
-    });
-    pSheetGrab.addEventListener('pointerup', (e) => {
-      if (sheetDragStartY === null) return;
-      const dy = e.clientY - sheetDragStartY;
-      sheetDragStartY = null;
-      if (dy > 24) {
-        pRouteScreen.classList.add('sheet-down');
-      } else if (dy < -24) {
-        pRouteScreen.classList.remove('sheet-down');
-      } else {
-        pRouteScreen.classList.toggle('sheet-down');
+    const pRouteSheet = $('pRouteSheet');
+    const pRouteCards = $('pRouteCards');
+    const SHEET_COLLAPSE_FRACTION = 0.175; // 펼침 40vh(+safe-area) → 접힘 ≈ 화면의 26% (카드 약 2개 반 + 스크롤)
+
+    function sheetMaxOffset() {
+      if (!APP_MODE) return 0;
+      return Math.max(0, Math.round((window.innerHeight || 0) * SHEET_COLLAPSE_FRACTION));
+    }
+    function sheetCurrentOffset() {
+      if (!pRouteScreen) return 0;
+      return pRouteScreen.classList.contains('sheet-down') ? sheetMaxOffset() : 0;
+    }
+    function applySheetOffset(dy, animate) {
+      if (!APP_MODE || !pRouteSheet) return;
+      const max = sheetMaxOffset();
+      const clamped = Math.max(0, Math.min(max, dy));
+      pRouteSheet.style.transition = animate ? '' : 'none';
+      pRouteSheet.style.transform = `translate3d(0, ${clamped.toFixed(1)}px, 0)`;
+      // 접힌 만큼 카드 목록 아래 여백을 늘려 마지막 카드까지 스크롤되게 합니다.
+      if (pRouteCards) pRouteCards.style.paddingBottom = `${Math.round(clamped)}px`;
+    }
+    function resetSheetState() {
+      if (!pRouteScreen) return;
+      pRouteScreen.classList.remove('sheet-down', 'sheet-dragging');
+      if (APP_MODE) {
+        if (pRouteSheet) pRouteSheet.style.transition = 'none';
+        applySheetOffset(0, false);
+        if (pRouteSheet) pRouteSheet.style.transition = '';
       }
+    }
+    let routeMapSnapTimer = 0;
+    function scheduleRouteMapStateAfterSnap(delay) {
+      if (!APP_MODE) return;
+      if (routeMapSnapTimer) { clearTimeout(routeMapSnapTimer); routeMapSnapTimer = 0; }
+      routeMapSnapTimer = setTimeout(() => { routeMapSnapTimer = 0; sendRouteMapState(); }, delay == null ? 360 : delay);
+    }
+    function setSheetCollapsed(collapsed, animate) {
+      if (!pRouteScreen) return;
+      pRouteScreen.classList.toggle('sheet-down', !!collapsed);
+      applySheetOffset(collapsed ? sheetMaxOffset() : 0, animate);
+      scheduleRouteMapStateAfterSnap();
+    }
+    function syncSheetGeometry() {
+      if (!APP_MODE || !pRouteSheet) return;
+      pRouteSheet.style.transition = 'none';
+      applySheetOffset(sheetCurrentOffset(), false);
+      pRouteSheet.style.transition = '';
+    }
+
+    let sheetDrag = null;
+    let lastSheetDragEnd = 0;
+    pSheetGrab.addEventListener('pointerdown', (e) => {
+      const isDemoDrag = !APP_MODE;
+      const startOffset = sheetCurrentOffset();
+      sheetDrag = {
+        demo: isDemoDrag,
+        startY: e.clientY, startOffset, lastY: e.clientY, lastT: Date.now(),
+        velocity: 0, moved: 0, startT: Date.now(), pointerId: e.pointerId, raf: 0, nextOffset: startOffset
+      };
+      if (isDemoDrag) return;
+      if (e.preventDefault) e.preventDefault();
+      pRouteScreen.classList.add('sheet-dragging');
+      try { pSheetGrab.setPointerCapture(e.pointerId); } catch (err) {}
+      applySheetOffset(startOffset, false);
+    });
+    pSheetGrab.addEventListener('pointermove', (e) => {
+      if (!sheetDrag) return;
+      if (sheetDrag.demo) { sheetDrag.moved = Math.abs(e.clientY - sheetDrag.startY); return; }
+      if (e.preventDefault) e.preventDefault();
+      const now = Date.now();
+      const dt = Math.max(1, now - sheetDrag.lastT);
+      const step = e.clientY - sheetDrag.lastY;
+      // 최근 이동 속도(px/ms) — 튀는 값을 완화하려고 지수 평활
+      sheetDrag.velocity = sheetDrag.velocity * 0.35 + (step / dt) * 0.65;
+      sheetDrag.lastY = e.clientY;
+      sheetDrag.lastT = now;
+      sheetDrag.moved = Math.max(sheetDrag.moved, Math.abs(e.clientY - sheetDrag.startY));
+      const max = sheetMaxOffset();
+      const next = Math.max(0, Math.min(max, sheetDrag.startOffset + (e.clientY - sheetDrag.startY)));
+      sheetDrag.nextOffset = next;
+      if (!sheetDrag.raf) {
+        sheetDrag.raf = requestAnimationFrame(() => {
+          if (!sheetDrag) return;
+          sheetDrag.raf = 0;
+          applySheetOffset(sheetDrag.nextOffset, false);
+        });
+      }
+    });
+    function finishSheetDrag(e, cancelled) {
+      if (!sheetDrag) return;
+      const drag = sheetDrag;
+      sheetDrag = null;
+      lastSheetDragEnd = Date.now();
+      if (drag.demo) {
+        const dy = cancelled ? 0 : (e.clientY - drag.startY);
+        if (Math.abs(dy) > 24) {
+          if (dy > 0) pRouteScreen.classList.add('sheet-down');
+          else pRouteScreen.classList.remove('sheet-down');
+        } else if (!cancelled) {
+          pRouteScreen.classList.toggle('sheet-down');
+        }
+        return;
+      }
+      if (drag.raf) { try { cancelAnimationFrame(drag.raf); } catch (err) {} drag.raf = 0; }
+      pRouteScreen.classList.remove('sheet-dragging');
+      try {
+        if (pSheetGrab.hasPointerCapture && pSheetGrab.hasPointerCapture(drag.pointerId)) {
+          pSheetGrab.releasePointerCapture(drag.pointerId);
+        }
+      } catch (err) {}
+      const max = sheetMaxOffset();
+      const wasDown = pRouteScreen.classList.contains('sheet-down');
+      const elapsed = Date.now() - drag.startT;
+      const dy = cancelled ? drag.startOffset : drag.nextOffset;
+      let collapsed;
+      if (cancelled) {
+        collapsed = wasDown;
+      } else if (drag.moved < 8 && elapsed < 400) {
+        collapsed = !wasDown;           // 짧게 탭 → 접힘/펼침 토글
+      } else if (drag.velocity > 0.35) {
+        collapsed = true;               // 빠르게 아래로 → 접힘
+      } else if (drag.velocity < -0.35) {
+        collapsed = false;              // 빠르게 위로 → 펼침
+      } else {
+        collapsed = dy > max * 0.42;    // 천천히 끌면 이동 거리 기준
+      }
+      pRouteScreen.classList.toggle('sheet-down', collapsed);
+      applySheetOffset(collapsed ? max : 0, true);
+      scheduleRouteMapStateAfterSnap();
+    }
+    pSheetGrab.addEventListener('pointerup', (e) => finishSheetDrag(e, false));
+    pSheetGrab.addEventListener('pointercancel', (e) => finishSheetDrag(e, true));
+    pSheetGrab.addEventListener('click', () => {
+      // 포인터 이벤트로 이미 처리한 탭(짧은 시간 안의 click)은 중복 토글하지 않습니다.
+      if (Date.now() - lastSheetDragEnd < 600) return;
+      if (!APP_MODE) { pRouteScreen.classList.toggle('sheet-down'); return; }
+      setSheetCollapsed(!pRouteScreen.classList.contains('sheet-down'), true);
+    });
+    pSheetGrab.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.preventDefault) e.preventDefault();
+      if (!APP_MODE) { pRouteScreen.classList.toggle('sheet-down'); return; }
+      setSheetCollapsed(!pRouteScreen.classList.contains('sheet-down'), true);
     });
 
     document.querySelectorAll('.p-route-line').forEach((el) => {
@@ -4378,6 +4621,9 @@
         fitStage();
       }
       pushHudTouchState();
+      syncSheetGeometry();
+      applyNativeRouteMapClass();
+      sendRouteMapState();
     }
 
     $('btnOrientation').addEventListener('click', () => {
@@ -4571,8 +4817,11 @@
       if (portraitNow !== isPortraitMode) {
         setOrientationMode(portraitNow);
       } else {
-        // 회전 없이 크기·안전 영역만 바뀐 경우에도 버튼 영역을 다시 알려 줍니다.
+        // 회전 없이 크기·안전 영역만 바뀐 경우에도 버튼 영역·시트/지도 영역을 다시 알려 줍니다.
         pushHudTouchState();
+        syncSheetGeometry();
+        applyNativeRouteMapClass();
+        sendRouteMapState();
       }
     });
 

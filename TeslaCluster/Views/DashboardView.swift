@@ -23,6 +23,12 @@ struct DashboardView: View {
             nativeMapLayer
                 .ignoresSafeArea()
 
+            // build-20: 세로 경로 선택 화면 위쪽에 실제 지도(MKMapView, 다크)를 띄웁니다.
+            // 투명 WKWebView 아래에 깔리고, 지도 영역 터치(핀치·드래그)는 ClusterPassthroughWebView.hitTest
+            // 가 이 MKMapView 로 통과시킵니다. (KNSDK 실제 경로 좌표만 그림 · 가짜 SVG 곡선 없음)
+            RoutePreviewMapView(model: webBridge.routeMap)
+                .ignoresSafeArea()
+
             ClusterWebView(bridge: webBridge)
                 .ignoresSafeArea()
         }

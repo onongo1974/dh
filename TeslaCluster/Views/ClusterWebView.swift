@@ -1,4 +1,5 @@
 import Combine
+import CoreLocation
 import CryptoKit
 import Foundation
 import MediaPlayer
@@ -27,6 +28,12 @@ final class ClusterTouchState {
     var isOverlayOpen = false
     /// 웹뷰 좌표(포인트) 기준의 인터랙티브 HUD 영역 (우측 상단 BLE·검색·설정 버튼).
     var interactiveRects: [CGRect] = []
+    /// build-20: 세로 경로 선택 화면에서 실제 지도(MKMapView)가 웹뷰 뒤에 떠 있는지.
+    var isRouteMapActive = false
+    /// build-20: 지도 터치를 MKMapView 로 통과시킬 영역 (웹뷰 포인트 좌표).
+    var routeMapRect: CGRect = .zero
+    /// build-20: 지도 위에서 웹뷰가 직접 받아야 하는 버튼(경로 화면 상단바) 영역.
+    var routeMapInteractiveRects: [CGRect] = []
 
     /// 지도 터치를 아래 KNNaviView 로 통과시킬 상태인지.
     var isPassthroughActive: Bool {
@@ -145,6 +152,11 @@ final class ClusterWebBridge: NSObject, ObservableObject {
     /// 웹뷰 hitTest 와 공유하는 지도 터치 통과 상태.
     let touchState = ClusterTouchState()
 
+    /// build-20: 세로 경로 선택 화면의 실제 지도(MKMapView) 모델.
+    /// KNSDK KNRoute.routePolylineWGS84 실제 경로 좌표만 이 모델을 통해 지도에 그립니다.
+    let routeMap = RoutePreviewMapModel()
+    private var lastNativeRouteMap: Bool?
+
     private var musicTitle: String?
     private var musicArtist: String?
     private var musicTick = 0
@@ -200,6 +212,11 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         touchState.isPortrait = false
         touchState.isOverlayOpen = false
         touchState.interactiveRects = []
+        touchState.isRouteMapActive = false
+        touchState.routeMapRect = .zero
+        touchState.routeMapInteractiveRects = []
+        lastNativeRouteMap = nil
+        routeMap.reset()
     }
 
     func webViewDidFinishLoad(_ webView: WKWebView) {
@@ -210,6 +227,7 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         lastNativeLocHidden = nil
         lastLanesJSON = ""
         lastSearchJSON = ""
+        lastNativeRouteMap = nil
         // 저장된 HUD 모드를 먼저 적용합니다.
         let hud = UserDefaults.standard.string(forKey: ClusterDisplayPrefs.hudModeKey) ?? "off"
         if let literal = Self.jsLiteral(hud) {
@@ -641,6 +659,15 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         case "recenterMap":
             // 가로 주행 HUD 의 다크 "현위치로" 버튼 → 숨겨 둔 카카오 현위치로 버튼/내부 API 로 복귀
             navi?.recenterMap()
+        case "routeMapState":
+            // 빌드20: 세로 경로 선택 화면의 지도 영역·시트 위치 (지도 터치 통과 + MKMapView 맞춤용)
+            handleRouteMapState(body)
+        case "selectRouteOption":
+            // 빌드20: 경로 카드 선택 → MKMapView 의 파랑 강조 경로를 그 옵션으로 바꾸고 다시 맞춤
+            if let key = body["key"] as? String {
+                routeMap.select(key: key)
+                syncRouteMapTouchState()
+            }
         case "search":
             let query = (body["query"] as? String) ?? ""
             navi?.search(query)
@@ -661,7 +688,15 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         case "hudTouchState":
             // 가로 주행 중 지도 터치 통과(hitTest) 판단에 쓰는 화면 상태.
             if let native = boolValue(body["nativeMap"]) { touchState.isNativeMapVisible = native }
-            if let portrait = boolValue(body["portrait"]) { touchState.isPortrait = portrait }
+            if let portrait = boolValue(body["portrait"]) {
+                touchState.isPortrait = portrait
+                if !portrait {
+                    // 가로(주행)로 전환되면 세로 경로 선택 지도는 즉시 숨깁니다.
+                    routeMap.hide()
+                    syncRouteMapTouchState()
+                    syncNativeRouteMapFlag()
+                }
+            }
             if let overlay = boolValue(body["overlayOpen"]) { touchState.isOverlayOpen = overlay }
             var rects: [CGRect] = []
             if let r = body["barRect"] as? [String: Any],
@@ -689,6 +724,10 @@ final class ClusterWebBridge: NSObject, ObservableObject {
             sendRouteOptionsError(requestId: requestId, message: "목적지 정보가 올바르지 않습니다.")
             return
         }
+        // 새 목적지의 경로를 계산하기 전에 이전 목적지의 실제 지도 경로는 지웁니다. (가짜/이전 경로 금지)
+        routeMap.clear()
+        syncRouteMapTouchState()
+        syncNativeRouteMapFlag()
         let name = ((dest["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let address = (dest["address"] as? String) ?? ""
         let lat = doubleValue(dest["lat"])
@@ -720,6 +759,29 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         navi?.fetchRouteOptions(to: place, via: via.map { [$0] } ?? []) { [weak self] options, message in
             guard let self else { return }
             if let options, !options.isEmpty {
+                // build-20: 실제 지도(MKMapView)에 그릴 실제 경로 좌표 (KNSDK KNRoute.routePolylineWGS84 결과)
+                let paths: [RoutePreviewMapModel.RoutePath] = options.compactMap { option in
+                    guard let key = option["key"] as? String else { return nil }
+                    let coordinates = Self.coordinates(fromPolyline: option["polyline"])
+                    guard coordinates.count >= 2 else { return nil }
+                    return RoutePreviewMapModel.RoutePath(key: key, coordinates: coordinates)
+                }
+                let destination: CLLocationCoordinate2D? = {
+                    guard place.latitude != 0 || place.longitude != 0 else { return nil }
+                    return CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
+                }()
+                let viaCoordinate: CLLocationCoordinate2D? = {
+                    guard let via, via.latitude != 0 || via.longitude != 0 else { return nil }
+                    return CLLocationCoordinate2D(latitude: via.latitude, longitude: via.longitude)
+                }()
+                self.routeMap.setRoutes(paths,
+                                        selectedKey: nil,
+                                        destinationName: place.name,
+                                        destination: destination,
+                                        via: viaCoordinate)
+                self.syncRouteMapTouchState()
+                self.syncNativeRouteMapFlag()
+
                 var payload: [String: Any] = ["requestId": requestId, "options": options]
                 payload["destinationName"] = place.name
                 if let json = Self.jsonString(payload) {
@@ -731,7 +793,76 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         }
     }
 
+    /// KNSDK polyline([[lat, lng], ...]) 을 CLLocationCoordinate2D 배열로 변환합니다. (대한민국 범위만)
+    private static func coordinates(fromPolyline raw: Any?) -> [CLLocationCoordinate2D] {
+        guard let list = raw as? [Any] else { return [] }
+        var result: [CLLocationCoordinate2D] = []
+        result.reserveCapacity(list.count)
+        for item in list {
+            guard let pair = item as? [Any], pair.count >= 2,
+                  let lat = numberValue(pair[0]), let lng = numberValue(pair[1]) else { continue }
+            guard lat >= 33.0, lat <= 39.5, lng >= 124.0, lng <= 133.0 else { continue }
+            result.append(CLLocationCoordinate2D(latitude: lat, longitude: lng))
+        }
+        return result
+    }
+
+    private static func numberValue(_ raw: Any) -> Double? {
+        if let number = raw as? NSNumber { return number.doubleValue }
+        if let value = raw as? Double { return value }
+        if let value = raw as? Int { return Double(value) }
+        return nil
+    }
+
+    /// build-20: 세로 경로 선택 지도 영역·시트 상단을 모델에 반영하고 터치 통과 상태를 맞춥니다.
+    private func handleRouteMapState(_ body: [String: Any]) {
+        let visible = boolValue(body["visible"]) ?? false
+        let mapRect = rectValue(body["mapRect"]) ?? .zero
+        var interactive: [CGRect] = []
+        if let r = rectValue(body["topBarRect"]) { interactive.append(r) }
+        if let list = body["interactiveRects"] as? [[String: Any]] {
+            for item in list {
+                if let r = rectValue(item) { interactive.append(r) }
+            }
+        }
+        let sheetTop = doubleValue(body["sheetTop"]).map { CGFloat($0) } ?? 0
+        let topInset = doubleValue(body["topInset"]).map { CGFloat($0) } ?? 0
+        routeMap.setScreen(visible: visible,
+                           mapRect: mapRect,
+                           interactiveRects: interactive,
+                           sheetTop: sheetTop,
+                           topInset: topInset)
+        syncRouteMapTouchState()
+        syncNativeRouteMapFlag()
+    }
+
+    private func syncRouteMapTouchState() {
+        touchState.isRouteMapActive = routeMap.isVisible
+        touchState.routeMapRect = routeMap.mapRect
+        touchState.routeMapInteractiveRects = routeMap.interactiveRects
+    }
+
+    /// 실제 지도(MKMapView)가 켜졌을 때만 JS 에 알려 웹뷰 배경을 투명으로 비웁니다. (가짜 지도 없음)
+    private func syncNativeRouteMapFlag() {
+        let on = routeMap.isVisible
+        guard lastNativeRouteMap != on else { return }
+        lastNativeRouteMap = on
+        evaluate("window.TeslaCluster.setNativeRouteMap(\(on ? "true" : "false"))")
+    }
+
+    private func rectValue(_ raw: Any?) -> CGRect? {
+        guard let dict = raw as? [String: Any],
+              let x = doubleValue(dict["x"]), let y = doubleValue(dict["y"]),
+              let w = doubleValue(dict["w"]), let h = doubleValue(dict["h"]),
+              w > 0, h > 0 else { return nil }
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+
     private func sendRouteOptionsError(requestId: String, message: String) {
+        // 실제 경로 좌표를 받지 못했으므로 지도의 이전 경로도 지웁니다. (가짜 지도·경로 금지)
+        routeMap.clear()
+        syncRouteMapTouchState()
+        syncNativeRouteMapFlag()
         var payload: [String: Any] = ["requestId": requestId, "options": [], "message": message]
         payload["error"] = true
         if let json = Self.jsonString(payload) {
@@ -741,6 +872,10 @@ final class ClusterWebBridge: NSObject, ObservableObject {
 
     private func handleStartRoute(_ body: [String: Any]) {
         guard let dest = body["destination"] as? [String: Any] else { return }
+        // 길안내를 시작하면 세로 경로 선택 지도는 내려갑니다.
+        routeMap.hide()
+        syncRouteMapTouchState()
+        syncNativeRouteMapFlag()
         let name = ((dest["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let address = (dest["address"] as? String) ?? ""
         let lat = doubleValue(dest["lat"])
@@ -835,8 +970,21 @@ final class ClusterPassthroughWebView: WKWebView {
     var touchState: ClusterTouchState?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let state = touchState,
-              state.isPassthroughActive,
+        guard let state = touchState else { return super.hitTest(point, with: event) }
+        // build-20: 세로 경로 선택 화면의 실제 지도(MKMapView) — 지도 영역 터치(핀치·드래그)는
+        // 웹뷰가 가로채지 않고 아래 MKMapView 로 통과시킵니다. 상단바 버튼과 시트(카드)는 웹뷰가 받습니다.
+        if state.isRouteMapActive, bounds.width < bounds.height,
+           state.routeMapRect.width > 0, state.routeMapRect.height > 0 {
+            let insideMap = state.routeMapRect.contains(point)
+            let hitsControl = state.routeMapInteractiveRects.contains { rect in
+                rect.insetBy(dx: -8, dy: -8).contains(point)
+            }
+            if insideMap && !hitsControl {
+                return nil
+            }
+            return super.hitTest(point, with: event)
+        }
+        guard state.isPassthroughActive,
               bounds.width > bounds.height else {   // 세로 화면이면 기존처럼 웹뷰가 전체 터치
             return super.hitTest(point, with: event)
         }

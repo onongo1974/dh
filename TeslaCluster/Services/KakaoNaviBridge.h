@@ -151,7 +151,8 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
 
 /// 현재 위치에서 place까지의 경로 옵션 5종(내비추천·빠른/최단·큰길 우선·무료도로·고속도로 우선)을
 /// 실제 카카오 KNSDK(KNTrip routeWithPriority:avoidOptions:)로 계산해 돌려줍니다.
-/// 결과 배열 항목 키: key(String: rec|fast|wide|free|hw), distanceM(Int, m), timeS(Int, s), tollWon(Int, 원)
+/// 결과 배열 항목 키: key(String: rec|fast|wide|free|hw), distanceM(Int, m), timeS(Int, s), tollWon(Int, 원),
+///                  polyline(Array of [lat, lng] — KNRoute.routePolylineWGS84 실제 경로 좌표, 최대 140점 샘플)
 /// 계산에 성공한 옵션만 들어오며, 하나도 얻지 못하면 options=nil 과 errorMessage 를 돌려줍니다.
 - (void)requestRouteOptionsToPlace:(KakaoNaviPlace *)place
                         viaPlaces:(NSArray<KakaoNaviPlace *> * _Nullable)viaPlaces
