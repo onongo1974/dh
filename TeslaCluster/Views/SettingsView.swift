@@ -5,6 +5,7 @@ struct SettingsView: View {
     var focusPairing: Bool = false
     @EnvironmentObject private var controller: VehicleController
     @EnvironmentObject private var navi: KakaoNaviManager
+    @StateObject private var logStore = AppLogStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showResetKeyConfirm = false
     @State private var showDestinationSearch = false
@@ -445,9 +446,9 @@ struct SettingsView: View {
             Button {
                 copyLogs()
             } label: {
-                Label(logCopied ? "로그 복사됨 ✓" : "로그 복사 (최근 \(controller.logLines.count)줄)", systemImage: "doc.on.doc")
+                Label(logCopied ? "로그 복사됨 ✓" : "로그 복사 (최근 \(logStore.entries.count)줄)", systemImage: "doc.on.doc")
             }
-            .disabled(controller.logLines.isEmpty)
+            .disabled(logStore.entries.isEmpty)
 
             if combinedLogs.isEmpty {
                 Text("로그가 없습니다.")
@@ -464,21 +465,21 @@ struct SettingsView: View {
         } header: {
             Text("로그")
         } footer: {
-            Text("로그 복사 버튼을 누르면 전체 로그가 클립보드에 복사됩니다. 화면에는 최신 20줄만 표시됩니다.")
+            Text("로그 복사 버튼을 누르면 차량·카카오 로그 전체가 시간순으로 클립보드에 복사됩니다. 화면에는 최신 20줄만 표시됩니다.")
         }
         .listRowBackground(Theme.card)
     }
 
     private func copyLogs() {
-        let all = (controller.logLines + navi.logLines).joined(separator: "\n")
-        UIPasteboard.general.string = all
+        UIPasteboard.general.string = logStore.lines.joined(separator: "\n")
         logCopied = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             logCopied = false
         }
     }
 
+    /// 차량(BLE)·카카오 로그를 하나로 합친 시간순(오래된 → 최신) 최신 20줄.
     private var combinedLogs: [String] {
-        Array(controller.logLines.suffix(20)) + Array(navi.logLines.suffix(15))
+        logStore.recentLines
     }
 }

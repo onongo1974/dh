@@ -3144,13 +3144,58 @@
     let recents = loadJson('tc_recents_v1', APP_MODE ? [] : DEFAULT_RECENTS);
     let remotePlaces = null;
     let searchTimer = null;
+    let searchComposing = false;
+    const SEARCH_DEBOUNCE_MS = 350;
     function placeSource() {
       return (APP_MODE && remotePlaces !== null) ? remotePlaces : SAMPLE_PLACES;
     }
-    function requestRemoteSearch(q) {
+    // 자모만 있는 미완성 입력(예: "ㅅㅡ")인지 확인합니다.
+    function isIncompleteJamo(q) {
+      return /^[\u3131-\u318E]+$/.test(q);
+    }
+    // 원격 장소 검색 요청.
+    // - 350ms 디바운스로 한글 입력 중 매 글자마다 검색이 나가지 않게 합니다.
+    // - 한글 조합 중이거나 1글자만 입력된 상태에서는 자동 호출하지 않습니다.
+    // - 엔터(검색 버튼)·카테고리 칩 선택은 { immediate: true } 로 즉시 검색합니다.
+    function requestRemoteSearch(q, options) {
       if (!APP_MODE) return;
+      const opts = options || {};
+      const immediate = !!opts.immediate;
+      const query = (q || '').trim();
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => bridgeSend('search', { query: q || '' }), 250);
+      searchTimer = null;
+      if (query.length === 0) {
+        remotePlaces = null;
+        bridgeSend('search', { query: '' });
+        return;
+      }
+      if (!immediate && (searchComposing || query.length < 2 || isIncompleteJamo(query))) return;
+      if (immediate) {
+        bridgeSend('search', { query });
+      } else {
+        searchTimer = setTimeout(() => bridgeSend('search', { query }), SEARCH_DEBOUNCE_MS);
+      }
+    }
+    function bindSearchInputEvents(inputId, onChange) {
+      const input = $(inputId);
+      if (!input) return;
+      input.addEventListener('compositionstart', () => { searchComposing = true; });
+      input.addEventListener('compositionend', () => {
+        searchComposing = false;
+        onChange(false);
+      });
+      input.addEventListener('input', (e) => {
+        // 한글 조합 중에는 로컬 목록만 갱신하고 원격 검색은 보내지 않습니다.
+        const composing = searchComposing || !!(e && e.isComposing);
+        onChange(composing);
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e && (e.key === 'Enter' || e.keyCode === 13)) {
+          e.preventDefault();
+          const q = input.value.trim();
+          if (q.length > 0) requestRemoteSearch(q, { immediate: true });
+        }
+      });
     }
     let activeCat = '';
 
@@ -3309,7 +3354,11 @@
     $('btnOpenSearchMain').addEventListener('click', openSearchModal);
     $('btnOpenSearchDrawer').addEventListener('click', openSearchModal);
     $('btnCloseSearch').addEventListener('click', closeSearchModal);
-    $('searchInput').addEventListener('input', () => { renderSearchLists(); requestRemoteSearch($('searchInput').value.trim()); });
+    bindSearchInputEvents('searchInput', (composing) => {
+      renderSearchLists();
+      if (composing) return;
+      requestRemoteSearch($('searchInput').value.trim());
+    });
     $('searchClear').addEventListener('click', () => {
       $('searchInput').value = '';
       activeCat = '';
@@ -3331,7 +3380,7 @@
         document.querySelectorAll('#searchChips .cat-chip').forEach((el) => {
           el.classList.toggle('active', el.dataset.cat === activeCat);
         });
-        requestRemoteSearch(activeCat || $('searchInput').value.trim());
+        requestRemoteSearch(activeCat || $('searchInput').value.trim(), { immediate: true });
         renderSearchLists();
       });
     });
@@ -3699,7 +3748,11 @@
       });
     }
 
-    $('pSearchInput').addEventListener('input', () => { renderPortraitLists(); requestRemoteSearch($('pSearchInput').value.trim()); });
+    bindSearchInputEvents('pSearchInput', (composing) => {
+      renderPortraitLists();
+      if (composing) return;
+      requestRemoteSearch($('pSearchInput').value.trim());
+    });
     $('pSearchClear').addEventListener('click', () => {
       $('pSearchInput').value = '';
       activeCat = '';
@@ -3722,7 +3775,7 @@
         activeCat = activeCat === cat ? '' : cat;
         $('pSearchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.toggle('active', c.dataset.cat === activeCat));
         $('searchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.toggle('active', c.dataset.cat === activeCat));
-        requestRemoteSearch(activeCat || $('pSearchInput').value.trim());
+        requestRemoteSearch(activeCat || $('pSearchInput').value.trim(), { immediate: true });
         renderPortraitLists();
         renderSearchLists();
       });

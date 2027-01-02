@@ -289,46 +289,51 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     }];
 }
 
-- (NSArray<KakaoNaviPlace *> *)parsePlaces:(nullable NSDictionary *)result {
-    if (![result isKindOfClass:[NSDictionary class]]) {
-        [self writeLog:[NSString stringWithFormat:@"reqPoiText 결과가 딕셔너리가 아닙니다 (%@)",
-                        result != nil ? NSStringFromClass([result class]) : @"nil"]];
+- (NSArray<KakaoNaviPlace *> *)parsePlaces:(nullable id)rawResult {
+    id result = [self jsonObjectFromValue:rawResult];
+    if (result == nil) {
+        [self writeLog:@"reqPoiText 결과가 비어 있습니다 (nil)."];
+        return @[];
+    }
+    if (![result isKindOfClass:[NSDictionary class]] && ![result isKindOfClass:[NSArray class]]) {
+        [self writeLog:[NSString stringWithFormat:@"reqPoiText 결과 형식이 예상과 다릅니다 (%@)",
+                        NSStringFromClass([result class])]];
         return @[];
     }
 
-    // reqPoiText 결과 딕셔너리의 핵심 키는 "poi_list" (SDK 바이너리에서 확인).
-    // 항목 키(1.12.22 SDK 파서 기준): name, poi_id, addr, rn_addr, x, y, guide_list, full_ccode, place_type, place_url, parking_lot, tel, reg_count, oil_brand, oil_price
+    // 1.12.22 KNSDK 바이너리에서 확인한 실제 응답 구조:
+    //   · reqPoiText 는 api/v1/poi-search 를 호출하고 응답 JSON 을 NSDictionary 그대로 넘깁니다.
+    //   · 응답은 {"address_result": {...}, "place_result": {...}} 이고,
+    //     실제 장소 배열은 place_result["places"] 입니다.
+    //     (KNSDK 바이너리의 테스트 블록들이 result[@"place_result"][@"places"] → 항목 x/y 를 읽음)
+    //   · 최상위 "poi_list" 는 카테고리 검색(api/v1/poi-search-around) 응답의 키라서
+    //     reqPoiText 응답에는 없습니다. (build-13 이 이 키만 찾다가 0건이 됨)
     NSArray *list = nil;
-    id rawList = result[@"poi_list"];
-    if ([rawList isKindOfClass:[NSArray class]]) {
-        list = (NSArray *)rawList;
-    } else if ([rawList isKindOfClass:[NSDictionary class]]) {
-        list = [(NSDictionary *)rawList allValues];
-    }
-    if (list == nil) {
-        for (id value in result.allValues) {
-            if ([value isKindOfClass:[NSArray class]] &&
-                [(NSArray *)value count] > 0 &&
-                [[(NSArray *)value firstObject] isKindOfClass:[NSDictionary class]]) {
-                list = (NSArray *)value;
-                break;
+    if ([result isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)result;
+
+        // 1순위: place_result 안의 places 배열.
+        for (NSString *topKey in @[@"place_result", @"poi_result", @"search_result", @"places", @"poi_list", @"place_list"]) {
+            id value = dict[topKey];
+            if (value == nil) { continue; }
+            NSArray *found = [self placeListFromContainer:value];
+            if (found.count > 0) { list = found; break; }
+        }
+        // place_result 에 좌표가 있는 항목이 없으면 주소 검색 결과(address_result)도 확인합니다.
+        if (list == nil) {
+            for (NSString *topKey in @[@"address_result", @"address_list", @"addresses"]) {
+                id value = dict[topKey];
+                if (value == nil) { continue; }
+                NSArray *found = [self placeListFromContainer:value];
+                if (found.count > 0) { list = found; break; }
             }
         }
-    }
-    if (list == nil) {
-        // 한 단계 더 안쪽 딕셔너리에 poi_list 가 있는 변형({"search": {"poi_list": [...]}})도 확인합니다.
-        for (id value in result.allValues) {
-            if (![value isKindOfClass:[NSDictionary class]]) { continue; }
-            id inner = ((NSDictionary *)value)[@"poi_list"];
-            if ([inner isKindOfClass:[NSArray class]] && [(NSArray *)inner count] > 0) {
-                list = (NSArray *)inner;
-                break;
-            }
+        // 마지막 방어: 응답 전체에서 장소 항목(x/y 등을 가진 딕셔너리) 배열을 찾습니다.
+        if (list == nil) {
+            list = [self findPlaceArrayIn:dict depth:0];
         }
-    }
-    if (list == nil) {
-        // 응답 키 이름·중첩 깊이가 조금 달라도 POI 항목 배열을 찾아냅니다.
-        list = [self findPoiArrayIn:result depth:0];
+    } else {
+        list = [self findPlaceArrayIn:result depth:0];
     }
 
     NSMutableArray<KakaoNaviPlace *> *places = [NSMutableArray array];
@@ -339,56 +344,157 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
             if (place != nil) { [places addObject:place]; }
         }
     }
+
     if (places.count == 0) {
-        // 디버그용: 키 이름만 기록합니다. (앱 키·개인정보 값은 절대 기록하지 않음)
-        NSMutableArray<NSString *> *topKeys = [NSMutableArray array];
-        for (id key in result.allKeys) {
-            if ([key isKindOfClass:[NSString class]]) { [topKeys addObject:(NSString *)key]; }
-        }
-        [topKeys sortUsingSelector:@selector(compare:)];
+        // 디버그용: 값은 절대 기록하지 않고 키 이름·클래스·개수만 기록합니다. (앱 키·개인정보 보호)
+        NSString *summary = [self describeResponseShape:result];
         NSString *firstItemKeys = @"(없음)";
-        if ([list isKindOfClass:[NSArray class]] && list.count > 0 && [list.firstObject isKindOfClass:[NSDictionary class]]) {
-            NSDictionary *first = list.firstObject;
-            firstItemKeys = [[first.allKeys sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "];
+        if ([list isKindOfClass:[NSArray class]] && list.count > 0) {
+            id first = list.firstObject;
+            if ([first isKindOfClass:[NSDictionary class]]) {
+                firstItemKeys = [[[(NSDictionary *)first allKeys] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "];
+                if (firstItemKeys.length == 0) { firstItemKeys = @"(빈 딕셔너리)"; }
+            } else {
+                firstItemKeys = [NSString stringWithFormat:@"(%@)", NSStringFromClass([first class])];
+            }
         }
-        [self writeLog:[NSString stringWithFormat:@"reqPoiText 파싱 0건 · 최상위 키: [%@] · poi_list %lu건 · 첫 항목 키: [%@]",
-                        [topKeys componentsJoinedByString:@", "],
+        [self writeLog:[NSString stringWithFormat:@"reqPoiText 파싱 0건 · %@ · 후보 %lu건 · 첫 항목 키: [%@]",
+                        summary,
                         (unsigned long)([list isKindOfClass:[NSArray class]] ? list.count : 0),
                         firstItemKeys]];
     }
     return places;
 }
 
-/// 응답 딕셔너리에서 POI 항목(딕셔너리) 배열을 재귀적으로 찾습니다.
-/// 최상위 poi_list 가 없는/중첩된 변형을 위한 방어적 탐색입니다.
-- (nullable NSArray *)findPoiArrayIn:(id)node depth:(NSInteger)depth {
-    if (node == nil || depth > 4) { return nil; }
-    if ([node isKindOfClass:[NSDictionary class]]) {
-        NSDictionary *dict = (NSDictionary *)node;
-        for (id keyObj in dict.allKeys) {
-            if (![keyObj isKindOfClass:[NSString class]]) { continue; }
-            NSString *lower = [(NSString *)keyObj lowercaseString];
-            if ([lower containsString:@"poi"] && ([lower containsString:@"list"] || [lower isEqualToString:@"pois"])) {
-                id value = dict[keyObj];
-                if ([value isKindOfClass:[NSArray class]]) {
-                    NSArray *arr = (NSArray *)value;
-                    if (arr.count > 0 && [arr.firstObject isKindOfClass:[NSDictionary class]]) { return arr; }
-                } else if ([value isKindOfClass:[NSDictionary class]]) {
-                    NSArray *vals = [(NSDictionary *)value allValues];
-                    if (vals.count > 0 && [vals.firstObject isKindOfClass:[NSDictionary class]]) { return vals; }
-                }
-            }
+/// JSON 문자열·NSData 로 감싸진 응답도 Foundation 객체로 펼칩니다.
+- (nullable id)jsonObjectFromValue:(nullable id)value {
+    if (value == nil) { return nil; }
+    NSData *data = nil;
+    if ([value isKindOfClass:[NSString class]]) {
+        NSString *text = [(NSString *)value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (text.length == 0 || ([text characterAtIndex:0] != '{' && [text characterAtIndex:0] != '[')) {
+            return value;
         }
-        for (id value in dict.allValues) {
-            if ([value isKindOfClass:[NSDictionary class]] || [value isKindOfClass:[NSArray class]]) {
-                NSArray *found = [self findPoiArrayIn:value depth:depth + 1];
+        data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    } else if ([value isKindOfClass:[NSData class]]) {
+        data = (NSData *)value;
+    } else {
+        return value;
+    }
+    if (data.length == 0) { return nil; }
+    NSError *error = nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
+    return (error == nil) ? obj : nil;
+}
+
+/// 장소 항목 딕셔너리가 래퍼(place/poi/item/...) 안에 한 겹 더 들어 있는 변형을 펼칩니다.
+- (NSDictionary *)unwrapPlaceItem:(NSDictionary *)dict {
+    if (dict == nil) { return @{}; }
+    NSArray<NSString *> *coordinateKeys = @[@"x", @"y", @"katec_x", @"katec_y", @"katecX", @"katecY",
+                                            @"front_x", @"front_y", @"center_x", @"center_y",
+                                            @"lon", @"lng", @"longitude", @"lat", @"latitude",
+                                            @"x_wgs84", @"y_wgs84"];
+    for (NSString *key in coordinateKeys) {
+        if (dict[key] != nil) { return dict; }
+    }
+    for (NSString *wrapper in @[@"place", @"poi", @"item", @"place_info", @"poi_info", @"info", @"data"]) {
+        id inner = dict[wrapper];
+        if ([inner isKindOfClass:[NSDictionary class]]) { return (NSDictionary *)inner; }
+    }
+    return dict;
+}
+
+/// 후보 배열 중 라우팅에 쓸 좌표를 가진 항목이 하나라도 있는지 확인합니다.
+- (BOOL)arrayLooksLikePlaceItems:(nullable NSArray *)array {
+    if (![array isKindOfClass:[NSArray class]] || array.count == 0) { return NO; }
+    NSInteger checked = 0;
+    for (id item in array) {
+        if (![item isKindOfClass:[NSDictionary class]]) { continue; }
+        checked += 1;
+        NSDictionary *target = [self unwrapPlaceItem:(NSDictionary *)item];
+        NSNumber *x = [self firstNumberIn:target keys:@[@"x", @"katec_x", @"katecX", @"front_x", @"center_x", @"lon", @"lng", @"longitude", @"x_wgs84"]];
+        NSNumber *y = [self firstNumberIn:target keys:@[@"y", @"katec_y", @"katecY", @"front_y", @"center_y", @"lat", @"latitude", @"y_wgs84"]];
+        if (x != nil && y != nil) { return YES; }
+        id guideList = target[@"guide_list"];
+        if ([guideList isKindOfClass:[NSArray class]] && [guideList count] > 0 && [[guideList firstObject] isKindOfClass:[NSDictionary class]]) {
+            NSDictionary *guide = [guideList firstObject];
+            if (guide[@"x"] != nil && guide[@"y"] != nil) { return YES; }
+        }
+        if (checked >= 5) { break; }
+    }
+    return NO;
+}
+
+/// 값이 딕셔너리 항목 배열이면 그대로 돌려줍니다. JSON 문자열/NSData 도 펼칩니다.
+- (nullable NSArray *)dictionaryArrayFromValue:(nullable id)value {
+    id node = [self jsonObjectFromValue:value];
+    if (![node isKindOfClass:[NSArray class]]) { return nil; }
+    NSArray *arr = (NSArray *)node;
+    for (id item in arr) {
+        if ([item isKindOfClass:[NSDictionary class]]) { return arr; }
+    }
+    return nil;
+}
+
+/// place_result / address_result 같은 컨테이너에서 장소 항목 배열을 꺼냅니다.
+- (nullable NSArray *)placeListFromContainer:(nullable id)container {
+    id node = [self jsonObjectFromValue:container];
+    if (node == nil) { return nil; }
+    NSArray *direct = [self dictionaryArrayFromValue:node];
+    if (direct.count > 0) { return direct; }
+    if (![node isKindOfClass:[NSDictionary class]]) { return nil; }
+    NSDictionary *dict = (NSDictionary *)node;
+
+    // 실제 응답 키: place_result["places"]. 그 밖의 흔한 목록 키도 함께 확인합니다.
+    NSArray<NSString *> *listKeys = @[@"places", @"place_list", @"poi_list", @"addresses", @"address_list",
+                                      @"list", @"items", @"documents", @"pois", @"contents", @"result", @"data"];
+    for (NSString *key in listKeys) {
+        NSArray *arr = [self dictionaryArrayFromValue:dict[key]];
+        if (arr.count > 0) { return arr; }
+    }
+    // 키 이름에 place/poi/addr/list/item/document 가 들어간 변형.
+    for (id keyObj in dict.allKeys) {
+        if (![keyObj isKindOfClass:[NSString class]]) { continue; }
+        NSString *lower = [(NSString *)keyObj lowercaseString];
+        if ([lower containsString:@"place"] || [lower containsString:@"poi"] || [lower containsString:@"addr"] ||
+            [lower containsString:@"list"] || [lower containsString:@"item"] || [lower containsString:@"document"]) {
+            NSArray *arr = [self dictionaryArrayFromValue:dict[keyObj]];
+            if (arr.count > 0) { return arr; }
+        }
+    }
+    return [self findPlaceArrayIn:dict depth:0];
+}
+
+/// 응답 딕셔너리에서 좌표를 가진 장소 항목 배열을 재귀적으로 찾습니다.
+- (nullable NSArray *)findPlaceArrayIn:(id)node depth:(NSInteger)depth {
+    if (node == nil || depth > 5) { return nil; }
+    id expanded = [self jsonObjectFromValue:node];
+    if (expanded == nil) { return nil; }
+    if ([expanded isKindOfClass:[NSArray class]]) {
+        NSArray *arr = (NSArray *)expanded;
+        if ([self arrayLooksLikePlaceItems:arr]) { return arr; }
+        for (id item in arr) {
+            if ([item isKindOfClass:[NSDictionary class]] || [item isKindOfClass:[NSArray class]] ||
+                [item isKindOfClass:[NSString class]] || [item isKindOfClass:[NSData class]]) {
+                NSArray *found = [self findPlaceArrayIn:item depth:depth + 1];
                 if (found != nil) { return found; }
             }
         }
-    } else if ([node isKindOfClass:[NSArray class]]) {
-        for (id value in (NSArray *)node) {
-            if ([value isKindOfClass:[NSDictionary class]] || [value isKindOfClass:[NSArray class]]) {
-                NSArray *found = [self findPoiArrayIn:value depth:depth + 1];
+        return nil;
+    }
+    if ([expanded isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)expanded;
+        // 먼저 이 딕셔너리의 값들 중 장소 항목 배열인 것을 찾습니다.
+        NSArray *keys = [dict.allKeys sortedArrayUsingSelector:@selector(compare:)];
+        for (id key in keys) {
+            NSArray *arr = [self dictionaryArrayFromValue:dict[key]];
+            if (arr.count > 0 && [self arrayLooksLikePlaceItems:arr]) { return arr; }
+        }
+        for (id key in keys) {
+            id value = dict[key];
+            if ([value isKindOfClass:[NSDictionary class]] || [value isKindOfClass:[NSArray class]] ||
+                [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSData class]]) {
+                NSArray *found = [self findPlaceArrayIn:value depth:depth + 1];
                 if (found != nil) { return found; }
             }
         }
@@ -396,27 +502,60 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     return nil;
 }
 
-- (nullable KakaoNaviPlace *)placeFromDictionary:(NSDictionary *)dict {
-    NSString *name = [self firstStringIn:dict keys:@[@"name", @"poi_name", @"title", @"place_name"]];
-    // SDK 파서는 rn_addr(도로명 주소)가 비어 있지 않으면 우선 사용하고, 없으면 addr 를 사용합니다.
-    NSString *rnAddr = [self firstStringIn:dict keys:@[@"rn_addr", @"new_address", @"road_address", @"road_name"]];
-    NSString *baseAddr = [self firstStringIn:dict keys:@[@"addr", @"address", @"desc"]];
-    NSString *address = rnAddr.length > 0 ? rnAddr : baseAddr;
-    NSString *poiId = [self firstStringIn:dict keys:@[@"poi_id", @"id", @"poiId"]];
+/// 파싱 실패 시 로그에 남길 최소 구조 설명(키·클래스·개수만, 값은 기록하지 않음).
+- (NSString *)describeResponseShape:(id)result {
+    id expanded = [self jsonObjectFromValue:result];
+    if ([expanded isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)expanded;
+        NSArray *keys = [dict.allKeys sortedArrayUsingSelector:@selector(compare:)];
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        for (id key in keys) {
+            if (![key isKindOfClass:[NSString class]]) { continue; }
+            id value = [self jsonObjectFromValue:dict[key]];
+            NSString *desc = value != nil ? NSStringFromClass([value class]) : @"nil";
+            if ([value isKindOfClass:[NSDictionary class]]) {
+                NSMutableArray<NSString *> *subKeys = [NSMutableArray array];
+                for (id sub in [(NSDictionary *)value allKeys]) {
+                    if ([sub isKindOfClass:[NSString class]]) { [subKeys addObject:(NSString *)sub]; }
+                }
+                [subKeys sortUsingSelector:@selector(compare:)];
+                desc = [NSString stringWithFormat:@"dict{%@}", [subKeys componentsJoinedByString:@","]];
+            } else if ([value isKindOfClass:[NSArray class]]) {
+                desc = [NSString stringWithFormat:@"array(%lu)", (unsigned long)[(NSArray *)value count]];
+            }
+            [parts addObject:[NSString stringWithFormat:@"%@=%@", (NSString *)key, desc]];
+        }
+        return [NSString stringWithFormat:@"최상위 키: [%@]", [parts componentsJoinedByString:@", "]];
+    }
+    if ([expanded isKindOfClass:[NSArray class]]) {
+        return [NSString stringWithFormat:@"최상위 배열(%lu건)", (unsigned long)[(NSArray *)expanded count]];
+    }
+    return [NSString stringWithFormat:@"최상위 클래스: %@", expanded != nil ? NSStringFromClass([expanded class]) : @"nil"];
+}
 
-    NSNumber *xNum = [self firstNumberIn:dict keys:@[@"x", @"katec_x", @"katecX", @"front_x", @"center_x"]];
-    NSNumber *yNum = [self firstNumberIn:dict keys:@[@"y", @"katec_y", @"katecY", @"front_y", @"center_y"]];
+- (nullable KakaoNaviPlace *)placeFromDictionary:(NSDictionary *)dict {
+    // place/poi/item 같은 래퍼 안에 실제 항목이 든 변형을 펼칩니다.
+    dict = [self unwrapPlaceItem:dict];
+    NSString *name = [self firstStringIn:dict keys:@[@"name", @"poi_name", @"place_name", @"title", @"placeName", @"poiName", @"branch_name", @"branchName"]];
+    // SDK 파서는 rn_addr(도로명 주소)가 비어 있지 않으면 우선 사용하고, 없으면 addr 를 사용합니다.
+    NSString *rnAddr = [self firstStringIn:dict keys:@[@"rn_addr", @"new_address", @"new_addr", @"road_address", @"road_address_name", @"road_name", @"roadName"]];
+    NSString *baseAddr = [self firstStringIn:dict keys:@[@"addr", @"address", @"address_name", @"full_addr", @"full_address", @"desc"]];
+    NSString *address = rnAddr.length > 0 ? rnAddr : baseAddr;
+    NSString *poiId = [self firstStringIn:dict keys:@[@"poi_id", @"poiId", @"place_id", @"placeId", @"id"]];
+
+    NSNumber *xNum = [self firstNumberIn:dict keys:@[@"x", @"katec_x", @"katecX", @"front_x", @"center_x", @"kx", @"cordx", @"cord_x"]];
+    NSNumber *yNum = [self firstNumberIn:dict keys:@[@"y", @"katec_y", @"katecY", @"front_y", @"center_y", @"ky", @"cordy", @"cord_y"]];
     // 항목에 x/y 가 없고 guide_list[0].x/y 만 있는 변형도 처리합니다.
     if (xNum == nil || yNum == nil) {
         id guideList = dict[@"guide_list"];
         if ([guideList isKindOfClass:[NSArray class]] && [guideList count] > 0 && [[guideList firstObject] isKindOfClass:[NSDictionary class]]) {
             NSDictionary *guide = [guideList firstObject];
-            if (xNum == nil) { xNum = [self firstNumberIn:guide keys:@[@"x"]]; }
-            if (yNum == nil) { yNum = [self firstNumberIn:guide keys:@[@"y"]]; }
+            if (xNum == nil) { xNum = [self firstNumberIn:guide keys:@[@"x", @"katec_x", @"katecX"]]; }
+            if (yNum == nil) { yNum = [self firstNumberIn:guide keys:@[@"y", @"katec_y", @"katecY"]]; }
         }
     }
-    NSNumber *lonNum = [self firstNumberIn:dict keys:@[@"lon", @"lng", @"longitude", @"front_lon", @"center_lon"]];
-    NSNumber *latNum = [self firstNumberIn:dict keys:@[@"lat", @"latitude", @"front_lat", @"center_lat"]];
+    NSNumber *lonNum = [self firstNumberIn:dict keys:@[@"lon", @"lng", @"longitude", @"front_lon", @"center_lon", @"x_wgs84", @"wgs84_x"]];
+    NSNumber *latNum = [self firstNumberIn:dict keys:@[@"lat", @"latitude", @"front_lat", @"center_lat", @"y_wgs84", @"wgs84_y"]];
 
     KNSDK *sdk = [KNSDK sharedInstance];
 

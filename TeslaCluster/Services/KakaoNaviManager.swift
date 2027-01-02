@@ -135,7 +135,6 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     @Published private(set) var elapsedDistanceM: Int = 0
     @Published private(set) var destinationName: String?
     @Published private(set) var isGuidanceActive: Bool = false
-    @Published private(set) var logLines: [String] = []
     @Published private(set) var naviFrames = NaviComponentFrames()
     @Published private(set) var turnGuide = TurnGuideState()
 
@@ -161,6 +160,10 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     private let locationManager = CLLocationManager()
     weak var attachedContainer: UIView?
     private var layoutTimer: Timer?
+    /// 최신 검색 요청에만 결과를 반영하기 위한 토큰. 새 검색마다 증가합니다.
+    private var searchToken: Int = 0
+    /// 진행 중인 Apple 지도 대체 검색. 새 검색이 시작되면 취소합니다.
+    private var activeMapSearch: MKLocalSearch?
 
     // MARK: - Init
 
@@ -215,7 +218,9 @@ final class KakaoNaviManager: NSObject, ObservableObject {
             guard let self else { return }
             if success {
                 self.sdkVersion = self.bridge.sdkVersion()
-                self.appendLog("카카오내비 SDK 준비 완료 (v\(self.sdkVersion))")
+                let rawVersion = self.sdkVersion
+                let versionText = (rawVersion.hasPrefix("v") || rawVersion.hasPrefix("V")) ? rawVersion : "v\(rawVersion)"
+                self.appendLog("카카오내비 SDK 준비 완료 (\(versionText))")
                 self.ensureLocationUpdates()
             } else {
                 let text = message ?? "초기화에 실패했습니다."
@@ -233,20 +238,29 @@ final class KakaoNaviManager: NSObject, ObservableObject {
 
     func search(_ query: String) {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 새 검색이 시작되면 이전 카카오·Apple 검색의 늦은 응답은 모두 버립니다.
+        searchToken &+= 1
+        let token = searchToken
+        activeMapSearch?.cancel()
+        activeMapSearch = nil
         guard !q.isEmpty else {
             searchResults = []
             searchError = nil
+            isSearching = false
             return
         }
         searchError = nil
         isSearching = true
         bridge.search(query: q, page: 1) { [weak self] places, message in
             guard let self else { return }
+            // 최신 검색 요청이 아니면 늦게 도착한 이전 검색 결과이므로 폐기합니다.
+            guard self.searchToken == token else { return }
             let kakaoPlaces = places ?? []
             if !kakaoPlaces.isEmpty {
                 self.isSearching = false
                 self.searchResults = kakaoPlaces
                 self.searchError = nil
+                self.appendLog("카카오 장소 검색 \(kakaoPlaces.count)곳")
                 return
             }
             // 카카오 장소 검색이 실패하거나 0건이면 Apple 지도(MKLocalSearch)로 자동 대체 검색합니다.
@@ -255,24 +269,28 @@ final class KakaoNaviManager: NSObject, ObservableObject {
             } else {
                 self.appendLog("카카오 장소 검색 0건 → Apple 지도 검색으로 전환")
             }
-            self.searchWithMapKit(query: q, kakaoMessage: message)
+            self.searchWithMapKit(query: q, kakaoMessage: message, token: token)
         }
     }
 
     /// Apple MapKit `MKLocalSearch` 대체 장소 검색.
     /// - `KakaoNaviPlace.place(...)` 가 WGS84 → KATEC 변환을 담당하고,
     ///   경로 요청 직전에도 KakaoNaviBridge가 한 번 더 WGS84 → KATEC 변환을 보장합니다.
-    private func searchWithMapKit(query: String, kakaoMessage: String?) {
+    private func searchWithMapKit(query: String, kakaoMessage: String?, token: Int) {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
         request.region = searchRegion()
         request.resultTypes = [.pointOfInterest, .address]
         let search = MKLocalSearch(request: request)
+        activeMapSearch = search
         search.start { [weak self] response, error in
             let mapItems = Array((response?.mapItems ?? []).prefix(15))
             let errorText = error?.localizedDescription
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                // 더 최신 검색이 시작됐으면 이전 검색의 늦은 응답은 버립니다.
+                guard self.searchToken == token else { return }
+                self.activeMapSearch = nil
                 self.isSearching = false
                 // Apple 지도 결과를 먼저 모은 뒤, 같은 이름(예: "스타벅스")만 여러 개면
                 // 실제 도로명·동 이름으로 구분해 표시합니다. (없는 지점명을 만들어 내지 않음)
@@ -389,8 +407,13 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     }
 
     func clearSearch() {
+        // 진행 중인 검색 응답도 무시하고 결과를 비웁니다.
+        searchToken &+= 1
+        activeMapSearch?.cancel()
+        activeMapSearch = nil
         searchResults = []
         searchError = nil
+        isSearching = false
     }
 
     /// 마지막으로 안내를 시작한 목적지 (경유지 추가 딥링크에서 재사용).
@@ -513,12 +536,8 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     // MARK: - Logging
 
     func appendLog(_ message: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        logLines.append("[\(formatter.string(from: Date()))] 카카오: \(message)")
-        if logLines.count > 40 {
-            logLines.removeFirst(logLines.count - 40)
-        }
+        // 차량(BLE)·카카오 로그를 하나의 시간순 배열에 모읍니다. (AppLogStore)
+        AppLogStore.shared.add(message, source: .kakao)
     }
 }
 

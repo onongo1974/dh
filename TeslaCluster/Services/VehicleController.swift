@@ -86,7 +86,6 @@ final class VehicleController: ObservableObject {
     @Published private(set) var vin: String = ""
     @Published private(set) var hasKey: Bool = false
     @Published private(set) var busy: Bool = false
-    @Published private(set) var logLines: [String] = []
     @Published private(set) var lastError: String?
     @Published private(set) var autoConnect: Bool = true
     @Published var pairingPromptVisible: Bool = false
@@ -666,12 +665,8 @@ final class VehicleController: ObservableObject {
     // MARK: - Logging & error text
 
     func appendLog(_ message: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        logLines.append("[\(formatter.string(from: Date()))] \(message)")
-        if logLines.count > 300 {
-            logLines.removeFirst(logLines.count - 300)
-        }
+        // 차량(BLE)·카카오 로그를 하나의 시간순 배열에 모읍니다. (AppLogStore)
+        AppLogStore.shared.add(message, source: .vehicle)
     }
 
     private func ingestLibraryLog(level: Int, raw: String) {
