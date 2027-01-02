@@ -20,8 +20,17 @@ final class RoutePreviewMapModel: ObservableObject {
     struct RoutePath: Identifiable {
         let key: String
         let coordinates: [CLLocationCoordinate2D]
+        /// build-22: 같은 경로로 합쳐진 옵션 key 들 (예: 내비추천 카드에 빠른/최단이 합쳐지면 ["rec", "fast"]).
+        var mergedKeys: [String] = []
+        /// build-22: 중복 경로 판정에 쓰는 KNSDK 실측 값 (거리 m · 시간 s · 통행료 원, 모르면 -1).
+        var distanceM: Int = -1
+        var timeS: Int = -1
+        var tollWon: Int = -1
 
         var id: String { key }
+
+        /// 대표 key 를 포함해 이 경로로 합쳐진 모든 옵션 key.
+        var allKeys: [String] { mergedKeys.isEmpty ? [key] : mergedKeys }
 
         var boundsRect: MKMapRect {
             var rect = MKMapRect.null
@@ -30,6 +39,48 @@ final class RoutePreviewMapModel: ObservableObject {
                 rect = rect.union(MKMapRect(x: point.x, y: point.y, width: 0, height: 0))
             }
             return rect
+        }
+    }
+
+    /// build-22: 두 경로 옵션이 사실상 같은 경로인지 판정합니다.
+    /// - 거리 차 ≤ 150m && 시간 차 ≤ 60초 && 통행료 동일
+    /// - cluster.html 의 isSameRouteOption() 과 같은 규칙입니다.
+    static func isSameRoute(_ a: RoutePath, _ b: RoutePath) -> Bool {
+        guard a.distanceM >= 0, b.distanceM >= 0, a.timeS >= 0, b.timeS >= 0 else { return false }
+        let aTollKnown = a.tollWon >= 0
+        let bTollKnown = b.tollWon >= 0
+        if aTollKnown != bTollKnown { return false }
+        if aTollKnown && a.tollWon != b.tollWon { return false }
+        return abs(a.distanceM - b.distanceM) <= 150 && abs(a.timeS - b.timeS) <= 60
+    }
+
+    /// build-22: 카카오 KNSDK 가 똑같은 경로를 여러 옵션으로 돌려줄 때 하나로 합칩니다.
+    /// 대표는 ROUTE_OPTION_DEFS 순서(rec → fast → wide → free → hw)에서 먼저 온 옵션이며,
+    /// 합쳐진 key 들은 mergedKeys 에 남겨 select(key:) 가 어느 key 로 와도 대표 경로를 고릅니다.
+    /// (지도에는 실제로 다른 경로만 그려져 중복 회색 선이 생기지 않습니다.)
+    static func mergingDuplicateRoutes(_ paths: [RoutePath]) -> [RoutePath] {
+        let order = ["rec", "fast", "wide", "free", "hw"]
+        var ordered: [RoutePath] = []
+        for key in order {
+            if let path = paths.first(where: { $0.key == key }) { ordered.append(path) }
+        }
+        for path in paths where !order.contains(path.key) { ordered.append(path) }
+        var groups: [[RoutePath]] = []
+        for path in ordered {
+            var matched = false
+            for index in groups.indices {
+                if let rep = groups[index].first, RoutePreviewMapModel.isSameRoute(rep, path) {
+                    groups[index].append(path)
+                    matched = true
+                    break
+                }
+            }
+            if !matched { groups.append([path]) }
+        }
+        return groups.map { members in
+            var representative = members[0]
+            representative.mergedKeys = members.map { $0.key }
+            return representative
         }
     }
 
@@ -70,15 +121,16 @@ final class RoutePreviewMapModel: ObservableObject {
         updateVisibility(refit: geometryChanged)
     }
 
-    /// KNSDK 가 실제로 계산한 5개 옵션(거리·시간·통행료·실제 polyline)을 반영합니다.
+    /// KNSDK 가 실제로 계산한 옵션(거리·시간·통행료·실제 polyline)을 반영합니다.
+    /// build-22: 거리·시간·통행료가 사실상 같은 중복 경로는 하나로 합쳐 지도에 실제로 다른 경로만 그립니다.
     func setRoutes(_ routes: [RoutePath],
                    selectedKey: String?,
                    destinationName: String?,
                    destination: CLLocationCoordinate2D?,
                    via: CLLocationCoordinate2D?) {
-        self.routes = routes.filter { $0.coordinates.count >= 2 }
-        if let selectedKey, self.routes.contains(where: { $0.key == selectedKey }) {
-            self.selectedKey = selectedKey
+        self.routes = RoutePreviewMapModel.mergingDuplicateRoutes(routes.filter { $0.coordinates.count >= 2 })
+        if let selectedKey, let resolved = self.routes.first(where: { $0.allKeys.contains(selectedKey) }) {
+            self.selectedKey = resolved.key
         } else if !self.routes.contains(where: { $0.key == self.selectedKey }), let first = self.routes.first {
             self.selectedKey = first.key
         }
@@ -89,10 +141,11 @@ final class RoutePreviewMapModel: ObservableObject {
     }
 
     /// 카드를 탭해 선택 경로를 바꾸면 파랑 강조·맞춤을 갱신합니다. (모델이 실제 좌표를 가질 때만)
+    /// build-22: 병합 카드에서 합쳐진 옵션 key 가 넘어와도 대표 경로로 바꿔 선택합니다.
     func select(key: String) {
-        guard routes.contains(where: { $0.key == key }) else { return }
-        guard selectedKey != key else { return }
-        selectedKey = key
+        guard let path = routes.first(where: { $0.allKeys.contains(key) }) else { return }
+        guard selectedKey != path.key else { return }
+        selectedKey = path.key
         revision += 1
     }
 

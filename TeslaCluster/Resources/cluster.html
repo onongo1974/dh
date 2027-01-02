@@ -2318,6 +2318,20 @@ body.app-mode .p-route-screen .p-go-btn {
   font-size: 19px;
 }
 body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
+/* build-22: 중복 경로가 합쳐져 카드가 3개 이하(few-routes)일 때 —
+   카드를 늘려 채우지 않고 내용 높이만큼만 시트를 써서 지도가 더 넓게 보입니다. */
+body.app-mode .p-route-screen.few-routes .p-route-sheet,
+body.app-mode .p-route-screen.few-routes.sheet-down .p-route-sheet {
+  height: auto;
+  max-height: none;
+}
+body.app-mode .p-route-screen.few-routes .p-route-cards {
+  flex: 0 0 auto;
+}
+body.app-mode .p-route-screen.few-routes .p-route-cards .p-rcard {
+  flex: 0 0 auto;
+  height: 58px;
+}
 
     /* ---------- 세로 검색 중 기존 안내 유지 배너 ---------- */
     .p-active-nav-banner {
@@ -3804,10 +3818,40 @@ body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
       renderSearchLists();
     }
 
-    function selectDestination(item) {
-      // 최근 목적지 맨 위로 저장
-      recents = [item, ...recents.filter((r) => r.id !== item.id)].slice(0, 10);
+    // build-22: 최근 목적지 저장 헬퍼.
+    // 가로 검색(selectDestination)·세로 검색(handlePortraitPick)·↱ 길안내 실행 모두 이 함수 하나로
+    // tc_recents_v1 맨 위에 저장합니다. (build-21 까지 세로 검색은 저장하지 않던 버그 수정)
+    // 중복 제거: 같은 id 이거나 정규화한 "이름|주소"(placeIdentity)가 같은 항목은 하나만 남기고
+    // 최대 MAX_RECENTS(15)개까지 유지합니다. 경유지(via)는 빼고 목적지 자체만 저장합니다.
+    const MAX_RECENTS = 15;
+    function saveRecentItem(item) {
+      if (!item || !item.name) return;
+      const saved = {
+        id: (item.id != null && String(item.id) !== '') ? item.id : (stableIdFor(item) || ''),
+        name: item.name,
+        sub: item.sub || item.address || '',
+        cat: item.cat || '',
+        dist: item.dist || '',
+        road: item.road || item.name || '',
+        lat: item.lat != null ? Number(item.lat) : null,
+        lng: item.lng != null ? Number(item.lng) : null
+      };
+      const id = String(saved.id);
+      const identity = placeIdentity(saved);
+      recents = [saved, ...recents.filter((r) => {
+        if (!r) return false;
+        if (id && r.id != null && String(r.id) === id) return false;
+        if (identity && placeIdentity(r) === identity) return false;
+        return true;
+      })].slice(0, MAX_RECENTS);
       saveJson('tc_recents_v1', recents);
+      renderSearchLists();
+      renderPortraitLists();
+    }
+
+    function selectDestination(item) {
+      // 최근 목적지 맨 위로 저장 (build-22: 공통 헬퍼 사용)
+      saveRecentItem(item);
       if (APP_MODE) {
         closeSearchModal();
         startRouteFromItem(item, 'rec');
@@ -4059,24 +4103,18 @@ body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
         options.forEach((o) => { if (o && o.key) byKey[o.key] = o; });
         const rec = byKey['rec'];
         const fast = byKey['fast'];
-        currentRouteOptions = ROUTE_OPTION_DEFS.filter((d) => byKey[d.key]).map((d) => {
+        const raws = ROUTE_OPTION_DEFS.filter((d) => byKey[d.key]).map((d) => {
           const o = byKey[d.key];
           let label = d.label;
           if (d.key === 'fast' && rec && fast && rec.timeS != null && fast.timeS != null) {
             const diff = Math.round((Number(rec.timeS) - Number(fast.timeS)) / 60);
             if (diff >= 1) label = `${diff}분 빠른`;
           }
-          return {
-            key: d.key,
-            label,
-            ai: d.ai,
-            sub: d.sub,
-            km: formatRouteDistance(o.distanceM),
-            toll: formatRouteToll(o.tollWon),
-            time: formatRouteDuration(o.timeS),
-            loading: false
-          };
+          return { def: d, raw: o, label };
         });
+        // build-22: KNSDK 가 똑같은 경로를 여러 옵션으로 돌려줄 때(예: 내비추천=빠른/최단,
+        // 큰길 우선=고속도로 우선) 하나의 카드로 합칩니다. (거리 ≤150m · 시간 ≤60s · 통행료 동일)
+        currentRouteOptions = mergeRouteOptions(raws);
         if (currentRouteOptions.length === 0) {
           routeOptionsError = '경로를 계산하지 못했습니다.';
           renderPortraitRouteCards();
@@ -4272,6 +4310,58 @@ body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
       }));
     }
 
+    // ---------- build-22: 중복 경로 자동 합치기 ----------
+    // 카카오 KNSDK 가 장거리 고속도로 등에서 서로 똑같은 경로를 여러 옵션으로 돌려줄 때
+    // (예: 내비추천 = 빠른/최단, 큰길 우선 = 고속도로 우선) 카드가 중복 표시되지 않도록
+    // 거리 차 ≤ 150m && 시간 차 ≤ 60초 && 통행료가 같은 옵션을 하나의 카드로 합칩니다.
+    // · 대표 key 는 ROUTE_OPTION_DEFS 순서에서 먼저 온 옵션(rec → fast → wide → free → hw)의 key 를 유지하고
+    //   ↱ 길안내도 그 key 그대로 실제 KNSDK 옵션으로 넘어갑니다.
+    // · Swift RoutePreviewMapView.RoutePreviewMapModel.isSameRoute() 와 같은 규칙입니다.
+    const ROUTE_DUP_DIST_M = 150;
+    const ROUTE_DUP_TIME_S = 60;
+    const ROUTE_MERGE_NAMES = { rec: '내비추천', fast: '빠른 길', wide: '큰길 우선', free: '무료도로', hw: '고속도로' };
+    function routeTollKnown(won) {
+      return won != null && isFinite(Number(won)) && Number(won) >= 0;
+    }
+    function isSameRouteOption(a, b) {
+      if (!a || !b) return false;
+      if (a.distanceM == null || b.distanceM == null || a.timeS == null || b.timeS == null) return false;
+      if (!isFinite(Number(a.distanceM)) || !isFinite(Number(b.distanceM))) return false;
+      if (!isFinite(Number(a.timeS)) || !isFinite(Number(b.timeS))) return false;
+      const aTollKnown = routeTollKnown(a.tollWon);
+      const bTollKnown = routeTollKnown(b.tollWon);
+      if (aTollKnown !== bTollKnown) return false;
+      if (aTollKnown && Math.round(Number(a.tollWon)) !== Math.round(Number(b.tollWon))) return false;
+      return Math.abs(Number(a.distanceM) - Number(b.distanceM)) <= ROUTE_DUP_DIST_M
+        && Math.abs(Number(a.timeS) - Number(b.timeS)) <= ROUTE_DUP_TIME_S;
+    }
+    // raws: ROUTE_OPTION_DEFS 순서대로 담긴 { def, raw, label } 목록 → 합쳐진 카드 목록
+    function mergeRouteOptions(raws) {
+      const groups = [];
+      raws.forEach((entry) => {
+        const same = groups.find((g) => isSameRouteOption(g[0].raw, entry.raw));
+        if (same) same.push(entry);
+        else groups.push([entry]);
+      });
+      return groups.map((members) => {
+        const first = members[0];
+        const def = first.def;
+        const o = first.raw;
+        const merged = members.length > 1;
+        return {
+          key: def.key,
+          label: merged ? members.map((m) => ROUTE_MERGE_NAMES[m.def.key] || m.def.label).join(' · ') : first.label,
+          ai: members.some((m) => m.def.ai),
+          sub: merged ? '' : def.sub,
+          mergedKeys: members.map((m) => m.def.key),
+          km: formatRouteDistance(o.distanceM),
+          toll: formatRouteToll(o.tollWon),
+          time: formatRouteDuration(o.timeS),
+          loading: false
+        };
+      });
+    }
+
     function openPortraitRoutePreview(item) {
       selectedDestItem = item;
       pickingVia = false;
@@ -4318,9 +4408,26 @@ body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
       });
     }
 
+    // build-22: 합쳐진 카드 수(1~3개)에 맞춰 시트를 내용 높이로 줄입니다. (4~5개면 기존 40vh 시트 그대로)
+    function syncRouteCardDensity() {
+      if (!pRouteScreen) return;
+      const count = currentRouteOptions.length;
+      const compact = count > 0 && count <= 3;
+      if (pRouteScreen.classList.contains('few-routes') === compact) return;
+      pRouteScreen.classList.toggle('few-routes', compact);
+      // 시트 높이가 바뀌었으니 접힘 오프셋과 지도 영역(sheetTop)을 새 높이로 다시 맞춥니다.
+      if (APP_MODE && pRouteSheet) {
+        pRouteSheet.style.transition = 'none';
+        applySheetOffset(sheetCurrentOffset(), false);
+        pRouteSheet.style.transition = '';
+      }
+      sendRouteMapState();
+    }
+
     function renderPortraitRouteCards() {
       const wrap = $('pRouteCards');
       if (!wrap) return;
+      syncRouteCardDensity();
       if (routeOptionsError && currentRouteOptions.length === 0) {
         wrap.innerHTML = `
           <div class="p-route-error">
@@ -4356,6 +4463,8 @@ body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
             if (!picked || picked.loading || picked.demoOnly) return;
             selectRouteOption(e.target.dataset.go);
             if (selectedDestItem) {
+              // build-22: ↱ 길안내 실행 시에도 최근 목적지 맨 위로 저장합니다.
+              saveRecentItem(selectedDestItem);
               if (APP_MODE) {
                 startRouteFromItem(selectedDestItem, e.target.dataset.go);
                 return;
@@ -4435,10 +4544,20 @@ body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
     const pRouteSheet = $('pRouteSheet');
     const pRouteCards = $('pRouteCards');
     const SHEET_COLLAPSE_FRACTION = 0.175; // 펼침 40vh(+safe-area) → 접힘 ≈ 화면의 26% (카드 약 2개 반 + 스크롤)
+    // build-22: 카드 3개 이하(few-routes) 시트를 접었을 때 남겨 두는 높이 — 위 패딩 6 + 손잡이 44 + 카드 2개(58×2) + 간격 6
+    const FEW_ROUTES_VISIBLE_H = 172;
 
     function sheetMaxOffset() {
       if (!APP_MODE) return 0;
-      return Math.max(0, Math.round((window.innerHeight || 0) * SHEET_COLLAPSE_FRACTION));
+      const base = Math.max(0, Math.round((window.innerHeight || 0) * SHEET_COLLAPSE_FRACTION));
+      // build-22: 내용 높이로 짧아진 few-routes 시트는 접어도 손잡이 + 카드 2개는 보이도록 오프셋을 제한합니다.
+      if (pRouteScreen && pRouteScreen.classList.contains('few-routes')) {
+        const h = Math.round((pRouteSheet && pRouteSheet.getBoundingClientRect ? pRouteSheet.getBoundingClientRect().height : 0) || 0);
+        if (h > 0) {
+          return Math.max(0, Math.min(base, h - Math.min(h, FEW_ROUTES_VISIBLE_H)));
+        }
+      }
+      return base;
     }
     function sheetCurrentOffset() {
       if (!pRouteScreen) return 0;
@@ -4596,12 +4715,16 @@ body.app-mode .p-route-screen .p-rcard-time { font-size: 17px; }
 
     function handlePortraitPick(item) {
       if (pickingVia && selectedDestItem && item !== selectedDestItem) {
+        // 경유지 고르기: 경유지는 최근 목적지에 넣지 않고 목적지(selectedDestItem) 기준으로만 저장합니다.
         selectedDestItem.via = item;
         pickingVia = false;
         $('pSearchInput').placeholder = '목적지, 도로명, 충전소 검색';
+        saveRecentItem(selectedDestItem);
         openPortraitRoutePreview(selectedDestItem);
         return;
       }
+      // build-22: 세로 검색에서 목적지를 고르면 tc_recents_v1 맨 위에 저장합니다. (build-21 누락 버그 수정)
+      saveRecentItem(item);
       openPortraitRoutePreview(item);
     }
 

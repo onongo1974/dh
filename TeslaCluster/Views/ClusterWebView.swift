@@ -764,7 +764,13 @@ final class ClusterWebBridge: NSObject, ObservableObject {
                     guard let key = option["key"] as? String else { return nil }
                     let coordinates = Self.coordinates(fromPolyline: option["polyline"])
                     guard coordinates.count >= 2 else { return nil }
-                    return RoutePreviewMapModel.RoutePath(key: key, coordinates: coordinates)
+                    // build-22: 중복 경로 판정용 실측 값 (거리 m · 시간 s · 통행료 원)
+                    return RoutePreviewMapModel.RoutePath(key: key,
+                                                          coordinates: coordinates,
+                                                          mergedKeys: [key],
+                                                          distanceM: Self.intValue(option["distanceM"]),
+                                                          timeS: Self.intValue(option["timeS"]),
+                                                          tollWon: Self.intValue(option["tollWon"]))
                 }
                 let destination: CLLocationCoordinate2D? = {
                     guard place.latitude != 0 || place.longitude != 0 else { return nil }
@@ -812,6 +818,12 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         if let value = raw as? Double { return value }
         if let value = raw as? Int { return Double(value) }
         return nil
+    }
+
+    /// build-22: KNSDK 경로 옵션의 정수 실측 값(거리 m · 시간 s · 통행료 원). 없으면 -1.
+    private static func intValue(_ raw: Any?) -> Int {
+        guard let number = raw as? NSNumber else { return -1 }
+        return number.intValue
     }
 
     /// build-20: 세로 경로 선택 지도 영역·시트 상단을 모델에 반영하고 터치 통과 상태를 맞춥니다.

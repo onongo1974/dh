@@ -1288,6 +1288,8 @@ static NSArray<NSArray<NSNumber *> *> *MyNvDownsampleRoutePolyline(NSArray *raw,
             }
             BOOL wasHidden = target.hidden;
             if (!target.hidden) { target.hidden = YES; }
+            // build-22: 카카오가 다시 켜도 깜빡이지 않도록 alpha 0 · 터치 불가까지 함께 걸어 둡니다.
+            if (target.alpha != 0.0) { target.alpha = 0.0; }
             if (target.userInteractionEnabled) { target.userInteractionEnabled = NO; }
             self.nativeRouteSummaryCard = target;
             NSString *className = NSStringFromClass([view class]);
@@ -1338,6 +1340,11 @@ static NSArray<NSArray<NSNumber *> *> *MyNvDownsampleRoutePolyline(NSArray *raw,
             }
             if (target != view) {
                 if (!target.hidden) { target.hidden = YES; }
+                // build-22: 카카오내비는 지도를 드래그하면 이 버튼의 isHidden 을 다시 NO 로 켭니다.
+                // 우리 0.3초 가드 루프가 다시 숨길 때까지 하얀 버튼이 한두 프레임 깜빡이므로,
+                // hidden 과 함께 alpha 0 · 터치 불가까지 걸어 두어 다시 켜져도 화면에 보이지 않게 합니다.
+                // (숨겨 둔 원본 버튼은 recenterMap 의 sendActionsForControlEvents: 로 그대로 누릅니다.)
+                if (target.alpha != 0.0) { target.alpha = 0.0; }
                 if (target.userInteractionEnabled) { target.userInteractionEnabled = NO; }
                 self.nativeCurrentLocationButton = target;
                 hidAny = YES;
