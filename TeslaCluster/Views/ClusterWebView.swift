@@ -1,4 +1,6 @@
 import Combine
+import CryptoKit
+import Foundation
 import MediaPlayer
 import SwiftUI
 import UIKit
@@ -7,6 +9,29 @@ import WebKit
 /// 화면 · HUD 관련 저장 키 (네이티브 설정 ↔ 웹 클러스터가 UserDefaults 로 공유)
 enum ClusterDisplayPrefs {
     static let hudModeKey = "clusterHudMode"
+}
+
+// MARK: - 가로 주행 중 지도 터치 통과 상태
+
+/// 가로(주행) 화면에서 실제 카카오내비 지도(KNNaviView)가 보일 때,
+/// WKWebView 가 지도 터치(두 손가락 확대·드래그 이동)를 가로채지 않고
+/// 아래 지도로 통과시킬지 판단하는 공유 상태입니다.
+/// - `ClusterWebBridge` 가 JS 브리지 메시지(`hudTouchState`)와 길안내 상태로 갱신합니다.
+/// - `ClusterPassthroughWebView.hitTest` 가 이 상태를 읽습니다.
+final class ClusterTouchState {
+    /// 실제 카카오내비 지도(KNNaviView)가 웹뷰 뒤에 보이는 중인지 (길안내 중).
+    var isNativeMapVisible = false
+    /// 세로(검색) 화면인지. 세로 화면은 기존처럼 웹뷰가 전체 터치를 받습니다.
+    var isPortrait = false
+    /// 검색 오버레이·설정 드로어 등 화면을 덮는 오버레이가 열려 있는지.
+    var isOverlayOpen = false
+    /// 웹뷰 좌표(포인트) 기준의 인터랙티브 HUD 영역 (우측 상단 BLE·검색·설정 버튼).
+    var interactiveRects: [CGRect] = []
+
+    /// 지도 터치를 아래 KNNaviView 로 통과시킬 상태인지.
+    var isPassthroughActive: Bool {
+        isNativeMapVisible && !isPortrait && !isOverlayOpen
+    }
 }
 
 // MARK: - 방향 전환 (세로 검색 ↔ 가로 주행)
@@ -116,6 +141,9 @@ final class ClusterWebBridge: NSObject, ObservableObject {
     private var lastLanesJSON = ""
     private var lastSearchJSON = ""
 
+    /// 웹뷰 hitTest 와 공유하는 지도 터치 통과 상태.
+    let touchState = ClusterTouchState()
+
     private var musicTitle: String?
     private var musicArtist: String?
     private var musicTick = 0
@@ -166,6 +194,10 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         lastNativeMap = nil
         lastLanesJSON = ""
         lastSearchJSON = ""
+        touchState.isNativeMapVisible = false
+        touchState.isPortrait = false
+        touchState.isOverlayOpen = false
+        touchState.interactiveRects = []
     }
 
     func webViewDidFinishLoad(_ webView: WKWebView) {
@@ -233,6 +265,7 @@ final class ClusterWebBridge: NSObject, ObservableObject {
     private func updateNativeMapFlag(controller: VehicleController, navi: KakaoNaviManager) {
         // 카카오내비 KNNaviView(실지도)가 붙어 있을 때만 HTML 목업 지도를 숨깁니다.
         let visible = !controller.isDemoMode && navi.isGuidanceActive
+        touchState.isNativeMapVisible = visible
         if lastNativeMap != visible {
             lastNativeMap = visible
             evaluate("window.TeslaCluster.setNativeMap(\(visible ? "true" : "false"))")
@@ -451,9 +484,15 @@ final class ClusterWebBridge: NSObject, ObservableObject {
     }
 
     private func sendSearchResults(_ places: [KakaoNaviPlace]) {
-        let list: [[String: Any]] = places.enumerated().map { index, place in
+        let list: [[String: Any]] = places.map { place in
+            // poiId 가 비어 있을 때 검색 순번("r-0", "r-1" …)을 쓰면 검색마다 다른 장소가
+            // 같은 ID 를 갖게 되어 즐겨찾기가 서로 섞입니다. 이름·주소로 만든 장소 고유의
+            // 안정 ID 를 씁니다. (cluster.html 의 stableIdFor() 와 같은 규칙)
+            let placeId = place.poiId.isEmpty
+                ? Self.stablePlaceId(name: place.name, address: place.address)
+                : place.poiId
             var dict: [String: Any] = [
-                "id": place.poiId.isEmpty ? "r-\(index)" : place.poiId,
+                "id": placeId,
                 "name": place.name,
                 "sub": place.address,
             ]
@@ -470,6 +509,24 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         if json == lastSearchJSON { return }
         lastSearchJSON = json
         evaluate("window.TeslaCluster.setSearchResults(\(json))")
+    }
+
+    /// 장소의 "정규화한 이름|주소" 로 만든 안정 ID ("k-" + SHA-256 앞 16자리).
+    /// 검색 순번이나 좌표(반올림 차이)에 기대지 않아 구버전에 저장된 즐겨찾기도
+    /// 같은 규칙으로 이전·비교할 수 있습니다. cluster.html 의 stableIdFor() 와 동일합니다.
+    static func stablePlaceId(name: String, address: String) -> String {
+        let key = "\(normalizePlaceKeyPart(name))|\(normalizePlaceKeyPart(address))"
+        let digest = SHA256.hash(data: Data(key.utf8))
+        let hex = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "k-\(hex)"
+    }
+
+    /// NFC 정규화 · 공백 하나로 접기 · 앞뒤 공백 제거 · 소문자.
+    private static func normalizePlaceKeyPart(_ value: String) -> String {
+        value.precomposedStringWithCanonicalMapping
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+            .lowercased()
     }
 
     // MARK: Deep link
@@ -564,9 +621,28 @@ final class ClusterWebBridge: NSObject, ObservableObject {
                ["off", "flip-y", "flip-x"].contains(mode) {
                 UserDefaults.standard.set(mode, forKey: ClusterDisplayPrefs.hudModeKey)
             }
+        case "hudTouchState":
+            // 가로 주행 중 지도 터치 통과(hitTest) 판단에 쓰는 화면 상태.
+            if let native = boolValue(body["nativeMap"]) { touchState.isNativeMapVisible = native }
+            if let portrait = boolValue(body["portrait"]) { touchState.isPortrait = portrait }
+            if let overlay = boolValue(body["overlayOpen"]) { touchState.isOverlayOpen = overlay }
+            var rects: [CGRect] = []
+            if let r = body["barRect"] as? [String: Any],
+               let x = doubleValue(r["x"]), let y = doubleValue(r["y"]),
+               let w = doubleValue(r["w"]), let h = doubleValue(r["h"]),
+               w > 0, h > 0 {
+                rects.append(CGRect(x: x, y: y, width: w, height: h))
+            }
+            touchState.interactiveRects = rects
         default:
             break
         }
+    }
+
+    private func boolValue(_ raw: Any?) -> Bool? {
+        if let b = raw as? Bool { return b }
+        if let n = raw as? NSNumber { return n.boolValue }
+        return nil
     }
 
     private func handleStartRoute(_ body: [String: Any]) {
@@ -657,6 +733,31 @@ extension ClusterWebBridge: WKScriptMessageHandler {
 
 // MARK: - WKWebView 호스트
 
+/// 가로 주행 중 실제 카카오내비 지도(KNNaviView)가 보일 때, 지도 영역의 터치(핀치 확대·
+/// 드래그 이동)를 아래 지도로 통과시키는 WKWebView.
+/// - 인터랙티브 HUD(우측 상단 BLE·검색·설정 버튼)만 웹뷰가 터치를 받습니다.
+/// - 검색 오버레이·설정·세로(검색) 화면에서는 기존처럼 웹뷰가 전체 터치를 받습니다.
+final class ClusterPassthroughWebView: WKWebView {
+    var touchState: ClusterTouchState?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let state = touchState,
+              state.isPassthroughActive,
+              bounds.width > bounds.height else {   // 세로 화면이면 기존처럼 웹뷰가 전체 터치
+            return super.hitTest(point, with: event)
+        }
+        // 우측 상단 버튼 등 인터랙티브 HUD 영역만 웹뷰가 터치를 받아 클릭이 동작합니다.
+        let hitsInteractiveHUD = state.interactiveRects.contains { rect in
+            rect.insetBy(dx: -6, dy: -6).contains(point)
+        }
+        if hitsInteractiveHUD {
+            return super.hitTest(point, with: event)
+        }
+        // 나머지 지도 영역은 터치를 아래 KNNaviView 로 그대로 통과시킵니다.
+        return nil
+    }
+}
+
 /// 앱 번들의 cluster.html(MyNv 웹 클러스터)을 로드하는 WKWebView.
 /// 배경 투명 → 뒤에 깔린 네이티브 카카오내비 지도(KNNaviView)가 비쳐 보입니다.
 struct ClusterWebView: UIViewRepresentable {
@@ -691,7 +792,8 @@ struct ClusterWebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.userContentController.add(bridge, name: "teslaBridge")
 
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = ClusterPassthroughWebView(frame: .zero, configuration: config)
+        webView.touchState = bridge.touchState
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear

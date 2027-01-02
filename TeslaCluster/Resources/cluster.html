@@ -2756,6 +2756,31 @@
       try { handler.postMessage(Object.assign({ type }, extra)); return true; } catch (e) { return false; }
     }
 
+    // 가로 주행 중 실제 카카오내비 지도(KNNaviView)가 보일 때, WKWebView 가 지도 터치
+    // (두 손가락 확대·드래그 이동)를 가로채지 않도록 Swift(hitTest)에 화면 상태를 알려 줍니다.
+    // · 우측 상단 BLE·검색·설정 버튼 영역(barRect)만 웹뷰가 터치를 받고,
+    //   나머지 지도 영역은 터치가 아래 KNNaviView 로 통과합니다.
+    // · 세로(검색) 화면·검색 오버레이·설정 드로어가 열려 있으면 웹뷰가 전체 터치를 받습니다.
+    function pushHudTouchState() {
+      if (!APP_MODE) return;
+      let barRect = null;
+      if (!isPortraitMode) {
+        const bar = document.querySelector('.top-right-bar');
+        if (bar) {
+          const r = bar.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) barRect = { x: r.left, y: r.top, w: r.width, h: r.height };
+        }
+      }
+      const modal = $('searchModal');
+      const drawer = $('settingsDrawer');
+      bridgeSend('hudTouchState', {
+        nativeMap: document.body.classList.contains('native-map'),
+        portrait: !!isPortraitMode,
+        overlayOpen: !!(modal && modal.classList.contains('open')) || !!(drawer && drawer.classList.contains('open')),
+        barRect,
+      });
+    }
+
     // 차선 안내 화살표 SVG (turnType 비트마스크 → kind)
     function laneIconSvg(kind, active) {
       const cls = 'lane-icon' + (active ? ' active' : '');
@@ -3255,9 +3280,124 @@
       try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
     }
 
+    // ---------- 장소 안정 ID (즐겨찾기·최근 목적지 ID 충돌 방지) ----------
+    // build-15 이하에서는 카카오 결과에 poiId 가 없으면 "r-0", "r-1" 처럼 검색 순번을
+    // ID 로 저장했습니다. 순번은 검색마다 달라서 "이마트 신도림점"이 r-1 로 저장되면
+    // 다른 검색의 두 번째 결과도 r-1 이 되어 ★로 잘못 표시되고, 별표를 다시 누르면
+    // 이마트가 삭제됐습니다. 이제는 장소의 "정규화한 이름|주소" 로 만든 SHA-256 앞
+    // 16자리("k-…")를 씁니다. Swift ClusterWebView.stablePlaceId() 와 같은 규칙입니다.
+    function normalizePlaceKeyPart(value) {
+      return String(value == null ? '' : value).normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+    function placeIdentity(item) {
+      if (!item) return '';
+      const name = normalizePlaceKeyPart(item.name);
+      if (!name) return '';
+      return name + '|' + normalizePlaceKeyPart(item.sub || item.address);
+    }
+    // 동기 SHA-256 (UTF-8). crypto.subtle 은 WKWebView 의 파일 URL 컨텍스트에서 없을 수 있어
+    // 직접 구현하고 앞 16자리 16진수만 돌려줍니다.
+    function sha256Hex16(input) {
+      const bytes = [];
+      for (let i = 0; i < input.length; i++) {
+        let code = input.charCodeAt(i);
+        if (code < 0x80) {
+          bytes.push(code);
+        } else if (code < 0x800) {
+          bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+        } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < input.length) {
+          const next = input.charCodeAt(++i);
+          const cp = 0x10000 + ((code - 0xd800) << 10) + (next - 0xdc00);
+          bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+        } else {
+          bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+        }
+      }
+      const K = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+      ];
+      const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+      const bitLength = bytes.length * 8;
+      bytes.push(0x80);
+      while (bytes.length % 64 !== 56) bytes.push(0);
+      bytes.push(0, 0, 0, 0, (bitLength >>> 24) & 0xff, (bitLength >>> 16) & 0xff, (bitLength >>> 8) & 0xff, bitLength & 0xff);
+      const rotr = (x, n) => ((x >>> n) | (x << (32 - n))) >>> 0;
+      for (let off = 0; off < bytes.length; off += 64) {
+        const w = new Array(64);
+        for (let i = 0; i < 16; i++) {
+          w[i] = ((bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3]) >>> 0;
+        }
+        for (let i = 16; i < 64; i++) {
+          const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+          const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+          w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+        }
+        let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+        for (let i = 0; i < 64; i++) {
+          const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+          const ch = ((e & f) ^ (~e & g)) >>> 0;
+          const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+          const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+          const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+          const t2 = (S0 + maj) >>> 0;
+          h = g; g = f; f = e; e = (d + t1) >>> 0;
+          d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+        }
+        H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+        H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+      }
+      let hex = '';
+      for (let i = 0; i < 8; i++) hex += ('00000000' + H[i].toString(16)).slice(-8);
+      return hex.slice(0, 16);
+    }
+    function stableIdFor(item) {
+      const identity = placeIdentity(item);
+      if (!identity) return '';
+      return 'k-' + sha256Hex16(identity);
+    }
+    // 구버전의 순번 ID("r-0", "r-1" …)를 장소 안정 ID 로 자동 이전하고,
+    // 같은 장소가 서로 다른 ID 로 중복 저장된 항목은 하나만 남깁니다.
+    function migratePlaceIds(list) {
+      let changed = false;
+      const seen = Object.create(null);
+      const out = [];
+      (Array.isArray(list) ? list : []).forEach((raw) => {
+        if (!raw || typeof raw !== 'object') { changed = true; return; }
+        let item = raw;
+        const id = String(item.id == null ? '' : item.id);
+        if (!id || /^r-\d+$/.test(id)) {
+          const stable = stableIdFor(item);
+          if (stable) {
+            item = Object.assign({}, item, { id: stable });
+            changed = true;
+          }
+        }
+        const identity = placeIdentity(item);
+        const dedupeKey = identity ? ('p:' + identity) : (item.id ? ('i:' + item.id) : '');
+        if (dedupeKey) {
+          if (seen[dedupeKey]) { changed = true; return; }
+          seen[dedupeKey] = true;
+        }
+        out.push(item);
+      });
+      return { list: out, changed: changed };
+    }
+
     // 앱 모드에서는 예시 즐겨찾기·최근 목적지(좌표 없음)를 쓰지 않고 실제 검색 결과로만 채웁니다.
-    let favs = loadJson('tc_favs_v1', APP_MODE ? [] : DEFAULT_FAVS);
-    let recents = loadJson('tc_recents_v1', APP_MODE ? [] : DEFAULT_RECENTS);
+    // 구버전의 "r-0"/"r-1" 같은 순번 ID 는 로드할 때 장소 안정 ID 로 자동 이전합니다.
+    const migratedFavs = migratePlaceIds(loadJson('tc_favs_v1', APP_MODE ? [] : DEFAULT_FAVS));
+    let favs = migratedFavs.list;
+    if (migratedFavs.changed) saveJson('tc_favs_v1', favs);
+    const migratedRecents = migratePlaceIds(loadJson('tc_recents_v1', APP_MODE ? [] : DEFAULT_RECENTS));
+    let recents = migratedRecents.list;
+    if (migratedRecents.changed) saveJson('tc_recents_v1', recents);
     let remotePlaces = null;
     let searchTimer = null;
     let searchComposing = false;
@@ -3315,13 +3455,21 @@
     }
     let activeCat = '';
 
-    function isFav(id) {
-      return favs.some((f) => f.id === id);
+    // 즐겨찾기 여부: ID 가 같거나, ID 가 달라도 같은 장소(정규화한 이름|주소)면 즐겨찾기입니다.
+    // (구버전에 순번 ID 로 저장된 즐겨찾기도 이름·주소로 비교해 정확히 맞춥니다.)
+    function isFav(id, item) {
+      if (favs.some((f) => f.id === id)) return true;
+      const identity = placeIdentity(item);
+      return !!identity && favs.some((f) => placeIdentity(f) === identity);
     }
 
     function toggleFav(item) {
-      if (isFav(item.id)) {
-        favs = favs.filter((f) => f.id !== item.id);
+      if (!item) return;
+      const identity = placeIdentity(item);
+      const matches = (f) => (item.id != null && f.id === item.id) ||
+        (!!identity && placeIdentity(f) === identity);
+      if (favs.some(matches)) {
+        favs = favs.filter((f) => !matches(f));
       } else {
         favs = [item, ...favs];
       }
@@ -3405,11 +3553,20 @@
       if (q || activeCat) {
         $('rightListTitle').textContent = activeCat ? `${activeCat} 검색 결과` : '검색 결과';
         $('btnClearRecent').style.display = 'none';
-        items = placeSource().filter((p) => {
-          const matchCat = !activeCat || p.cat === activeCat;
-          const matchQ = !q || p.name.toLowerCase().includes(q) || p.sub.toLowerCase().includes(q) || p.cat.toLowerCase().includes(q);
-          return matchCat && matchQ;
-        });
+        if (APP_MODE) {
+          // 앱 모드: 카카오(또는 Apple 지도 대체)가 돌려준 결과를 문자열로 다시 거르지 않고
+          // 그대로 전부 표시합니다. ("메가커피" 검색 시 카카오가 맞춰 준 "메가MGC커피 …"가
+          //  프론트 필터에서 지워지던 버그 수정. 필터는 오프라인 데모 SAMPLE_PLACES 에만 사용)
+          items = remotePlaces !== null ? remotePlaces : [];
+        } else {
+          items = SAMPLE_PLACES.filter((p) => {
+            const matchCat = !activeCat || p.cat === activeCat;
+            const sub = (p.sub || '').toLowerCase();
+            const cat = (p.cat || '').toLowerCase();
+            const matchQ = !q || p.name.toLowerCase().includes(q) || sub.includes(q) || cat.includes(q);
+            return matchCat && matchQ;
+          });
+        }
       } else {
         $('rightListTitle').textContent = '최근 목적지';
         $('btnClearRecent').style.display = recents.length ? 'inline-block' : 'none';
@@ -3429,7 +3586,7 @@
           </div>
           <span class="dest-dist">${d.dist || ''}</span>
           <div class="dest-actions">
-            <button class="mini-icon-btn ${isFav(d.id) ? 'starred' : ''}" data-star="${d.id}" type="button" title="즐겨찾기">${isFav(d.id) ? '★' : '☆'}</button>
+            <button class="mini-icon-btn ${isFav(d.id, d) ? 'starred' : ''}" data-star="${d.id}" type="button" title="즐겨찾기">${isFav(d.id, d) ? '★' : '☆'}</button>
             ${(!q && !activeCat) ? `<button class="mini-icon-btn" data-del="${d.id}" type="button" title="삭제">×</button>` : ''}
           </div>
         </div>
@@ -3459,11 +3616,13 @@
     function openSearchModal() {
       $('settingsDrawer').classList.remove('open');
       $('searchModal').classList.add('open');
+      pushHudTouchState();
       renderSearchLists();
       setTimeout(() => $('searchInput').focus(), 60);
     }
     function closeSearchModal() {
       $('searchModal').classList.remove('open');
+      pushHudTouchState();
     }
 
     $('btnOpenSearchTop').addEventListener('click', openSearchModal);
@@ -3521,6 +3680,7 @@
       },
       setNativeMap(visible) {
         document.body.classList.toggle('native-map', !!visible);
+        pushHudTouchState();
       },
       setHudMode(mode) {
         if (['off', 'flip-y', 'flip-x'].indexOf(mode) < 0) return;
@@ -3528,16 +3688,23 @@
         applyScreenClasses();
       },
       setSearchResults(places) {
-        remotePlaces = Array.isArray(places) ? places.map((p, i) => ({
-          id: String(p.id || ('r-' + i)),
-          name: p.name || '',
-          sub: p.sub || p.address || '',
-          cat: p.cat || '',
-          dist: p.dist || '',
-          road: p.road || p.name || '',
-          lat: p.lat != null ? Number(p.lat) : null,
-          lng: p.lng != null ? Number(p.lng) : null
-        })) : [];
+        remotePlaces = Array.isArray(places) ? places.map((p, i) => {
+          const item = {
+            id: '',
+            name: p.name || '',
+            sub: p.sub || p.address || '',
+            cat: p.cat || '',
+            dist: p.dist || '',
+            road: p.road || p.name || '',
+            lat: p.lat != null ? Number(p.lat) : null,
+            lng: p.lng != null ? Number(p.lng) : null
+          };
+          // 혹시 구버전처럼 순번 ID("r-N")가 오면 장소 안정 ID 로 바꿉니다.
+          let id = String(p.id || '');
+          if (!id || /^r-\d+$/.test(id)) id = stableIdFor(item) || ('r-' + i);
+          item.id = id;
+          return item;
+        }) : [];
         renderSearchLists();
         renderPortraitLists();
       },
@@ -3766,6 +3933,7 @@
       } else {
         fitStage();
       }
+      pushHudTouchState();
     }
 
     $('btnOrientation').addEventListener('click', () => {
@@ -3789,7 +3957,7 @@
     function portraitRowHTML(d, opts) {
       const o = opts || {};
       const favRow = !!o.favRow;
-      const fav = isFav(d.id);
+      const fav = isFav(d.id, d);
       const sub = d.sub || '';
       const dist = d.dist || '';
       return `
@@ -3840,13 +4008,19 @@
       if (q || activeCat) {
         $('pRightListTitle').textContent = activeCat ? `${activeCat} 검색 결과` : '검색 결과';
         $('pBtnClearRecent').style.display = 'none';
-        items = placeSource().filter((p) => {
-          const matchCat = !activeCat || p.cat === activeCat;
-          const sub = (p.sub || '').toLowerCase();
-          const cat = (p.cat || '').toLowerCase();
-          const matchQ = !q || p.name.toLowerCase().includes(q) || sub.includes(q) || cat.includes(q);
-          return matchCat && matchQ;
-        });
+        if (APP_MODE) {
+          // 앱 모드: 카카오가 돌려준 검색 결과를 그대로 전부 표시합니다.
+          // ("메가커피" → "메가MGC커피 …" 를 프론트 문자열 필터로 지우지 않습니다.)
+          items = remotePlaces !== null ? remotePlaces : [];
+        } else {
+          items = SAMPLE_PLACES.filter((p) => {
+            const matchCat = !activeCat || p.cat === activeCat;
+            const sub = (p.sub || '').toLowerCase();
+            const cat = (p.cat || '').toLowerCase();
+            const matchQ = !q || p.name.toLowerCase().includes(q) || sub.includes(q) || cat.includes(q);
+            return matchCat && matchQ;
+          });
+        }
       } else {
         $('pRightListTitle').textContent = '최근 목적지';
         $('pBtnClearRecent').style.display = recents.length ? 'inline-block' : 'none';
@@ -3922,12 +4096,16 @@
       const portraitNow = window.innerHeight > window.innerWidth;
       if (portraitNow !== isPortraitMode) {
         setOrientationMode(portraitNow);
+      } else {
+        // 회전 없이 크기·안전 영역만 바뀐 경우에도 버튼 영역을 다시 알려 줍니다.
+        pushHudTouchState();
       }
     });
 
     window.TeslaCluster.setAppMode(APP_MODE);
     if (APP_MODE) {
       setOrientationMode(window.innerHeight > window.innerWidth);
+      pushHudTouchState();
     }
 
     updateClock();
