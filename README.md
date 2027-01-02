@@ -42,10 +42,11 @@ Tesla(2026 Model Y Juniper 포함, 차량 SW 2024.38 이상)와 **iPhone이 블�
 - **Tesla BLE 계기판 (v1 기능 유지)**
   - 차량 VIN(17자리), P-256 BLE 키 생성·Keychain 보관, 차량에 키 등록(`addKey`)
   - 속도·기어·출력/회생제동·배터리·주행가능거리·타이어 공기압·문/트렁크/프렁크/충전구 상태
+  - **build-13 (v4.0.3) BLE 수신 진단·수정**: 연결·보안 세션은 순수 읽기 전용(차량 깨우기 신호 없음), 차량 상태는 한 번에 하나씩 개별 요청(`DRIVE` 1초 · `CHARGE` 10초 · `CLIMATE`/`CLOSURES`/`TIRE` 15초)해 응답 크기 초과(fault 25)를 피하고, 단계별 소요 시간(ms)·카테고리별 성공/실패를 로그로 남깁니다. 설정 화면의 **로그 복사** 버튼으로 전체 로그를 공유할 수 있습니다.
   - 원터치 제어: 잠금/해제, 트렁크, 프렁크, 공조
   - **데모 모드**: 차량 없이 가상 주행으로 화면 테스트
 - **사용 라이브러리**
-  - [`misakatao/TeslaBLEKeyKit`](https://github.com/misakatao/TeslaBLEKeyKit) (Swift 5.9, iOS 16+)
+  - [`misakatao/TeslaBLEKeyKit`](https://github.com/misakatao/TeslaBLEKeyKit) (Swift 5.9, iOS 16+) — build-13부터 `Vendor/TeslaBLEKeyKit`에 벤더링한 사본에 BLE 프레임/수신 수정 적용 (`Vendor/TeslaBLEKeyKit/PATCHES.md`)
   - [`kakaomob/KNSDK-UI`](https://github.com/kakaomob/KNSDK-UI) `v1.12.22` — SPM 제품 이름 `KNSDK` (iOS 15+, Objective-C SDK → 브리징 헤더로 연동)
 
 ## 카카오내비 앱 키 설정 (중요 · 공개 저장소 보안)

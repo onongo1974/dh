@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     var focusPairing: Bool = false
@@ -10,6 +11,7 @@ struct SettingsView: View {
     @State private var kakaoKeyInput = ""
     @State private var showKakaoKey = false
     @State private var hudMode: String = UserDefaults.standard.string(forKey: ClusterDisplayPrefs.hudModeKey) ?? "off"
+    @State private var logCopied = false
 
     var body: some View {
         NavigationStack {
@@ -364,7 +366,7 @@ struct SettingsView: View {
         } header: {
             Text("연결")
         } footer: {
-            Text("연결되면 차량과 BLE 보안 세션을 맺고 약 1초 간격으로 주행 데이터를 갱신합니다. 차량 근처에서 블루투스를 켜고 진행하세요.")
+            Text("연결되면 차량과 BLE 보안 세션을 맺고 주행(DRIVE) 데이터는 약 1초, 배터리·공조·도어·공기압은 10~15초 간격으로 나누어 읽습니다. 순수 읽기 전용으로 연결하며 차량에 깨우기 신호를 보내지 않습니다. 차량 근처에서 블루투스를 켜고 진행하세요.")
         }
         .listRowBackground(Theme.card)
     }
@@ -440,6 +442,13 @@ struct SettingsView: View {
 
     private var logSection: some View {
         Section {
+            Button {
+                copyLogs()
+            } label: {
+                Label(logCopied ? "로그 복사됨 ✓" : "로그 복사 (최근 \(controller.logLines.count)줄)", systemImage: "doc.on.doc")
+            }
+            .disabled(controller.logLines.isEmpty)
+
             if combinedLogs.isEmpty {
                 Text("로그가 없습니다.")
                     .font(.footnote)
@@ -449,15 +458,27 @@ struct SettingsView: View {
                     Text(item.element)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(Theme.textSecondary)
+                        .textSelection(.enabled)
                 }
             }
         } header: {
             Text("로그")
+        } footer: {
+            Text("로그 복사 버튼을 누르면 전체 로그가 클립보드에 복사됩니다. 화면에는 최신 20줄만 표시됩니다.")
         }
         .listRowBackground(Theme.card)
     }
 
+    private func copyLogs() {
+        let all = (controller.logLines + navi.logLines).joined(separator: "\n")
+        UIPasteboard.general.string = all
+        logCopied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            logCopied = false
+        }
+    }
+
     private var combinedLogs: [String] {
-        Array(controller.logLines.suffix(15)) + Array(navi.logLines.suffix(15))
+        Array(controller.logLines.suffix(20)) + Array(navi.logLines.suffix(15))
     }
 }

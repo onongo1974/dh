@@ -42,6 +42,44 @@ final class VehicleController: ObservableObject {
         static let autoConnect = "autoConnect"
     }
 
+    /// Vehicle states are requested ONE category per BLE message.
+    ///
+    /// build-12 called `getVehicleData()`, which packs 12 categories into one
+    /// `GetVehicleData`. On a real car the combined response exceeds the BLE
+    /// response MTU and the vehicle rejects it (fault 25
+    /// RESPONSE_MTU_EXCEEDED), or the large frame trips the BLE framer, so the
+    /// caller only saw a 10s timeout. Reading DRIVE every second and the other
+    /// categories every 10–15s keeps each response small and avoids BLE
+    /// congestion. See `Vendor/TeslaBLEKeyKit/PATCHES.md`.
+    private enum PollCategory: String, CaseIterable {
+        case drive
+        case charge
+        case climate
+        case closures
+        case tirePressure
+
+        var title: String {
+            switch self {
+            case .drive: return "DRIVE"
+            case .charge: return "CHARGE"
+            case .climate: return "CLIMATE"
+            case .closures: return "CLOSURES"
+            case .tirePressure: return "TIRE"
+            }
+        }
+
+        /// DRIVE is fetched on every 1s tick; the rest are low-frequency.
+        var interval: TimeInterval {
+            switch self {
+            case .drive: return 1
+            case .charge: return 10
+            case .climate: return 15
+            case .closures: return 15
+            case .tirePressure: return 15
+            }
+        }
+    }
+
     @Published private(set) var snapshot = VehicleSnapshot()
     @Published private(set) var status: ConnectionStatus = .disconnected
     @Published private(set) var isDemoMode: Bool = false
@@ -60,6 +98,10 @@ final class VehicleController: ObservableObject {
     private var sessionTask: Task<Void, Never>?
     private var demoTask: Task<Void, Never>?
     private var demo = DemoDriveSimulator()
+    /// Snapshot accumulated from partial (single-category) responses so a
+    /// DRIVE-only reply never wipes battery/climate/closure values.
+    private var accumulated = VehicleSnapshot()
+    private var logObserver: NSObjectProtocol?
 
     init() {
         vin = defaults.string(forKey: DefaultsKey.vin) ?? ""
@@ -75,6 +117,20 @@ final class VehicleController: ObservableObject {
         }
         privateKey = KeychainKeyStore.load()
         hasKey = privateKey != nil
+
+        // Forward TeslaBLEKeyKit logs (errors and session progress) into the
+        // in-app log so the next real-device test shows what BLE actually got.
+        logObserver = NotificationCenter.default.addObserver(
+            forName: .teslaBLEKeyLog,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let level = note.userInfo?["level"] as? Int ?? 0
+            let raw = note.userInfo?["message"] as? String ?? ""
+            Task { @MainActor [weak self] in
+                self?.ingestLibraryLog(level: level, raw: raw)
+            }
+        }
     }
 
     // MARK: - Lifecycle
@@ -184,6 +240,7 @@ final class VehicleController: ObservableObject {
         lastError = nil
         status = .connecting
         snapshot = VehicleSnapshot()
+        accumulated = VehicleSnapshot()
         let vinToConnect = vin
 
         sessionTask = Task { [weak self] in
@@ -203,6 +260,8 @@ final class VehicleController: ObservableObject {
 
     private func runSession(vin: String, key: TeslaPrivateKey) async {
         var conn: BLEConnection?
+        var currentStep = "BLE 연결"
+        let sessionStart = Date()
         do {
             let ble = try BLEConnection(vin: vin)
             conn = ble
@@ -213,20 +272,37 @@ final class VehicleController: ObservableObject {
             try await ble.connect(timeout: 25)
             try Task.checkCancellation()
 
-            appendLog("BLE 연결됨. 보안 세션을 시작합니다…")
+            appendLog("BLE 연결됨 (\(elapsedMs(sessionStart))ms). 보안 세션을 시작합니다…")
             status = .connecting
 
-            let veh = try TeslaVehicle(connector: ble, privateKey: key, configuration: .standard)
+            var configuration = TeslaVehicleConfiguration.standard
+            configuration.commandTimeout = 10
+            configuration.sessionTimeout = 15
+            let veh = try TeslaVehicle(connector: ble, privateKey: key, configuration: configuration)
             try await veh.connect()
+
+            currentStep = "VCSEC 세션"
+            var stepStart = Date()
+            appendLog("VCSEC 세션 시작…")
             try await veh.startVCSECSession()
-            try? await veh.wakeVehicle()
-            try await veh.startInfotainmentSession()
+            appendLog("VCSEC 세션 성공 (\(elapsedMs(stepStart))ms)")
             try Task.checkCancellation()
+
+            currentStep = "인포테인먼트 세션"
+            stepStart = Date()
+            appendLog("인포테인먼트 세션 시작…")
+            try await veh.startInfotainmentSession()
+            appendLog("인포테인먼트 세션 성공 (\(elapsedMs(stepStart))ms)")
+            try Task.checkCancellation()
+
+            // 차량에 어떤 신호도 보내지 않는다 — 깨우기(wakeVehicle) 호출 제거.
+            // (2026-12-31 '차 신호 허락 규칙': 순수 읽기 전용 연결만 수행)
 
             vehicle = veh
             busy = false
             status = .connected
-            appendLog("차량 연결 완료")
+            accumulated = VehicleSnapshot()
+            appendLog("차량 연결 완료 (읽기 전용 · 전체 \(elapsedMs(sessionStart))ms)")
             await pollLoop(veh)
         } catch {
             conn?.close()
@@ -237,60 +313,182 @@ final class VehicleController: ObservableObject {
             let message = friendly(error)
             lastError = message
             status = .failed(message)
-            appendLog("연결 실패: \(message)")
+            appendLog("연결 실패 (\(currentStep), \(elapsedMs(sessionStart))ms): \(message)")
             vehicle?.disconnect()
             vehicle = nil
             connection = nil
         }
     }
 
+    // MARK: - Polling (single-category reads)
+
     private func pollLoop(_ veh: TeslaVehicle) async {
         var consecutiveFailures = 0
+        var lastAttempt: [PollCategory: Date] = [:]
+        var failureStreak: [PollCategory: Int] = [:]
+        var successCount: [PollCategory: Int] = [:]
+        var didSessionRecovery = false
+
         while !Task.isCancelled {
-            do {
-                let data = try await veh.getVehicleData()
-                snapshot = VehicleDataMapper.snapshot(from: data)
+            // Every tick reads DRIVE; when a low-frequency category is due,
+            // one of them rides along (one slow category per tick max).
+            var categories: [PollCategory] = [.drive]
+            let now = Date()
+            if let due = PollCategory.allCases.first(where: { category in
+                guard category != .drive else { return false }
+                return now.timeIntervalSince(lastAttempt[category] ?? .distantPast) >= category.interval
+            }) {
+                categories.append(due)
+            }
+
+            var turnSucceeded = false
+            var turnError: Error?
+
+            for category in categories {
+                lastAttempt[category] = Date()
+                let startedAt = Date()
+                do {
+                    let data = try await fetchVehicleData(veh, category: category)
+                    let ms = elapsedMs(startedAt)
+                    if hasState(data, for: category) {
+                        VehicleDataMapper.merge(data, into: &accumulated)
+                        accumulated.updatedAt = Date()
+                        snapshot = accumulated
+                        turnSucceeded = true
+                        let count = (successCount[category] ?? 0) + 1
+                        successCount[category] = count
+                        let wasFailing = (failureStreak[category] ?? 0) > 0
+                        failureStreak[category] = 0
+                        let summary = describe(data, category: category)
+                        if wasFailing {
+                            appendLog("\(category.title) 복구 성공 \(ms)ms · \(summary)")
+                        } else {
+                            appendLog("\(category.title) 성공 \(ms)ms · \(summary)")
+                        }
+                    } else {
+                        // Response arrived and session is healthy, but the state
+                        // block was empty (e.g. vehicle still booting).
+                        turnSucceeded = true
+                        appendLog("\(category.title) 응답 비어 있음 \(ms)ms")
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    let ms = elapsedMs(startedAt)
+                    turnError = error
+                    failureStreak[category, default: 0] += 1
+                    appendLog("\(category.title) 실패 \(ms)ms · \(friendly(error))")
+
+                    if let teslaError = error as? TeslaError {
+                        switch teslaError {
+                        case .keyNotPaired:
+                            appendLog("차량이 이 키를 승인하지 않았습니다. 설정에서 키 등록(addKey)을 진행하세요.")
+                            let message = friendly(error)
+                            lastError = message
+                            status = .failed(message)
+                            teardownSession()
+                            return
+                        case .noSession:
+                            appendLog("세션이 끊어져 다시 연결합니다…")
+                            do {
+                                try await veh.startVCSECSession()
+                                try await veh.startInfotainmentSession()
+                                appendLog("세션 재연결 성공")
+                            } catch {
+                                appendLog("세션 재연결 실패: \(friendly(error))")
+                            }
+                        default:
+                            break
+                        }
+                    }
+                }
+            }
+
+            if turnSucceeded {
                 consecutiveFailures = 0
                 if status != .connected { status = .connected }
                 lastError = nil
-            } catch {
-                if Task.isCancelled { return }
+            } else {
                 consecutiveFailures += 1
-                let message = friendly(error)
-
-                if let teslaError = error as? TeslaError {
-                    switch teslaError {
-                    case .keyNotPaired:
-                        appendLog("차량이 이 키를 승인하지 않았습니다. 설정에서 키 등록(addKey)을 진행하세요.")
-                        lastError = message
-                        status = .failed(message)
-                        teardownSession()
-                        return
-                    case .noSession(_):
-                        appendLog("세션이 끊어져 다시 연결합니다…")
-                        do {
-                            try await veh.startVCSECSession()
-                            try await veh.startInfotainmentSession()
-                        } catch {
-                            appendLog("세션 재연결 실패: \(friendly(error))")
-                        }
-                    default:
-                        break
+                let message = turnError.map { friendly($0) } ?? "차량 응답이 없습니다."
+                if consecutiveFailures == 1 {
+                    appendLog("데이터 수신 오류: \(message) (재시도)")
+                }
+                if consecutiveFailures == 5 && !didSessionRecovery {
+                    didSessionRecovery = true
+                    appendLog("연속 5회 실패 — 인포테인먼트 세션을 다시 맺어 봅니다…")
+                    let retryStart = Date()
+                    do {
+                        try await veh.startInfotainmentSession()
+                        appendLog("인포테인먼트 세션 재연결 성공 (\(elapsedMs(retryStart))ms)")
+                    } catch {
+                        appendLog("인포테인먼트 세션 재연결 실패 (\(elapsedMs(retryStart))ms): \(friendly(error))")
                     }
                 }
-
-                if consecutiveFailures >= 4 {
+                if consecutiveFailures >= 10 {
                     appendLog("차량 응답이 없어 연결을 해제합니다: \(message)")
                     lastError = message
                     status = .failed(message)
                     teardownSession()
                     return
                 }
-                if consecutiveFailures == 1 {
-                    appendLog("데이터 수신 오류: \(message) (재시도)")
-                }
             }
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+
+    /// Requests ONE state category so the encrypted response stays below the
+    /// BLE MTU limit (combined requests are rejected with fault 25).
+    private func fetchVehicleData(_ veh: TeslaVehicle, category: PollCategory) async throws -> CarServer_VehicleData {
+        var action = CarServer_VehicleAction()
+        var getData = CarServer_GetVehicleData()
+        switch category {
+        case .drive: getData.getDriveState = CarServer_GetDriveState()
+        case .charge: getData.getChargeState = CarServer_GetChargeState()
+        case .climate: getData.getClimateState = CarServer_GetClimateState()
+        case .closures: getData.getClosuresState = CarServer_GetClosuresState()
+        case .tirePressure: getData.getTirePressureState = CarServer_GetTirePressureState()
+        }
+        action.getVehicleData = getData
+        let response = try await veh.sendVehicleAction(action)
+        guard case .vehicleData(let data) = response.responseMsg else {
+            throw TeslaError.malformedResponse("응답에 vehicleData가 없습니다")
+        }
+        return data
+    }
+
+    private func hasState(_ data: CarServer_VehicleData, for category: PollCategory) -> Bool {
+        switch category {
+        case .drive: return data.hasDriveState
+        case .charge: return data.hasChargeState
+        case .climate: return data.hasClimateState
+        case .closures: return data.hasClosuresState
+        case .tirePressure: return data.hasTirePressureState
+        }
+    }
+
+    private func describe(_ data: CarServer_VehicleData, category: PollCategory) -> String {
+        switch category {
+        case .drive:
+            let snap = VehicleDataMapper.snapshot(from: data)
+            return "기어 \(snap.gear.rawValue) · \(Int(snap.speedKph.rounded()))km/h · \(Int(snap.powerKw.rounded()))kW"
+        case .charge:
+            let snap = VehicleDataMapper.snapshot(from: data)
+            return "배터리 \(Int(snap.batteryPercent.rounded()))% · \(Int(snap.rangeKm.rounded()))km"
+        case .climate:
+            let snap = VehicleDataMapper.snapshot(from: data)
+            let inside = snap.interiorTempC.map { String(format: "%.1f", $0) } ?? "-"
+            let outside = snap.exteriorTempC.map { String(format: "%.1f", $0) } ?? "-"
+            return "공조 \(snap.climateOn ? "켜짐" : "꺼짐") · 실내 \(inside)℃ · 외기 \(outside)℃"
+        case .closures:
+            let snap = VehicleDataMapper.snapshot(from: data)
+            let lock = snap.locked.map { $0 ? "잠김" : "열림" } ?? "-"
+            return "\(lock) · 문열림 \(snap.anyClosureOpen ? "있음" : "없음")"
+        case .tirePressure:
+            let snap = VehicleDataMapper.snapshot(from: data)
+            let values = [snap.tiresPSI.frontLeft, snap.tiresPSI.frontRight, snap.tiresPSI.rearLeft, snap.tiresPSI.rearRight]
+                .compactMap { $0 }
+                .map { String(format: "%.0f", $0) }
+            return values.isEmpty ? "값 없음" : "\(values.joined(separator: "/")) psi"
         }
     }
 
@@ -334,6 +532,7 @@ final class VehicleController: ObservableObject {
 
     private func runPairing(vin: String, key: TeslaPrivateKey) async {
         var conn: BLEConnection?
+        let startedAt = Date()
         do {
             let ble = try BLEConnection(vin: vin)
             conn = ble
@@ -346,22 +545,33 @@ final class VehicleController: ObservableObject {
 
             status = .pairing
             pairingPromptVisible = true
-            appendLog("키 등록 요청을 보냅니다. 차량 센터 콘솔에 실물 카드키를 대고 차량 화면에서 승인해 주세요.")
+            appendLog("BLE 연결됨 (\(elapsedMs(startedAt))ms). 키 등록 요청을 보냅니다. 차량 센터 콘솔에 실물 카드키를 대고 차량 화면에서 승인해 주세요.")
 
             let pairing = TeslaPairing(connector: ble)
+            let requestStart = Date()
             do {
                 try await pairing.requestPairing(
                     publicKey: key.publicKey,
                     role: .driver,
                     formFactor: .iosDevice
                 )
-                appendLog("키 등록 요청 완료. 차량 화면에서 승인을 확인한 뒤 '차량에 연결'을 눌러 주세요.")
+                appendLog("키 등록 요청 완료 (\(elapsedMs(requestStart))ms). 차량 화면에서 승인을 확인한 뒤 '차량에 연결'을 눌러 주세요.")
             } catch let error as TeslaError where error == .timeout {
-                appendLog("요청을 보냈습니다. 카드키를 대고 차량 화면에서 승인한 뒤 '차량에 연결'을 눌러 확인하세요.")
+                appendLog("요청을 보냈습니다 (\(elapsedMs(requestStart))ms). 카드키를 대고 차량 화면에서 승인한 뒤 '차량에 연결'을 눌러 확인하세요.")
+            } catch {
+                if let te = error as? TeslaError, case .whitelistError(let code) = te, code == 13 {
+                    let message = "이미 차량에 등록된 키입니다. '차량에 연결'만 누르시면 됩니다."
+                    appendLog("\(message) (\(elapsedMs(requestStart))ms)")
+                    lastError = message
+                } else {
+                    let message = friendly(error)
+                    lastError = message
+                    appendLog("키 등록 실패 (\(elapsedMs(requestStart))ms): \(message)")
+                }
             }
 
             busy = false
-            status = .disconnected
+            status = lastError == nil ? .disconnected : .failed(lastError ?? "")
             ble.close()
             connection = nil
         } catch {
@@ -375,7 +585,7 @@ final class VehicleController: ObservableObject {
             let message = friendly(error)
             lastError = message
             status = .failed(message)
-            appendLog("키 등록 실패: \(message)")
+            appendLog("키 등록 실패 (\(elapsedMs(startedAt))ms): \(message)")
         }
     }
 
@@ -459,9 +669,24 @@ final class VehicleController: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
         logLines.append("[\(formatter.string(from: Date()))] \(message)")
-        if logLines.count > 60 {
-            logLines.removeFirst(logLines.count - 60)
+        if logLines.count > 300 {
+            logLines.removeFirst(logLines.count - 300)
         }
+    }
+
+    private func ingestLibraryLog(level: Int, raw: String) {
+        // Library format: "2027-01-02 14:00:00.123+0900 File.swift[12] fn(): message"
+        let short = raw.components(separatedBy: "): ").last ?? raw
+        if level >= LogLevel.error.rawValue {
+            appendLog("BLE: \(short)")
+        } else if short.localizedCaseInsensitiveContains("session")
+                    || short.localizedCaseInsensitiveContains("fallback") {
+            appendLog("BLE: \(short)")
+        }
+    }
+
+    private func elapsedMs(_ since: Date) -> Int {
+        Int(Date().timeIntervalSince(since) * 1000)
     }
 
     private func friendly(_ error: Error) -> String {
@@ -488,11 +713,47 @@ final class VehicleController: ObservableObject {
             case .timeout:
                 return "차량 응답 시간이 초과됐습니다."
             case .whitelistError(let code):
+                if code == 13 {
+                    return "이미 차량에 등록된 키입니다. '차량에 연결'만 누르시면 됩니다."
+                }
                 return "차량이 키 등록을 거부했습니다 (코드 \(code))."
+            case .protocolFault(let code):
+                let name = Self.faultName(code)
+                return name.isEmpty
+                    ? "차량이 요청을 거부했습니다 (fault \(code))."
+                    : "차량이 요청을 거부했습니다 (fault \(code) · \(name))."
+            case .infotainmentError(let details):
+                return "차량 명령 오류: \(details)"
+            case .malformedResponse(let details):
+                return "차량 응답 형식이 올바르지 않습니다: \(details)"
             default:
                 return te.errorDescription ?? error.localizedDescription
             }
         }
         return error.localizedDescription
+    }
+
+    private static func faultName(_ code: Int) -> String {
+        switch code {
+        case 1: return "BUSY"
+        case 2: return "TIMEOUT"
+        case 3: return "UNKNOWN_KEY_ID"
+        case 4: return "INACTIVE_KEY"
+        case 5: return "INVALID_SIGNATURE"
+        case 6: return "INVALID_TOKEN_OR_COUNTER"
+        case 7: return "INSUFFICIENT_PRIVILEGES"
+        case 8: return "INVALID_DOMAINS"
+        case 9: return "INVALID_COMMAND"
+        case 10: return "DECODING"
+        case 11: return "INTERNAL"
+        case 13: return "BAD_PARAMETER"
+        case 15: return "INCORRECT_EPOCH"
+        case 17: return "TIME_EXPIRED"
+        case 20: return "TIME_TO_LIVE_TOO_LONG"
+        case 24: return "REQUEST_MTU_EXCEEDED"
+        case 25: return "RESPONSE_MTU_EXCEEDED · 응답 크기 초과"
+        case 28: return "REQUIRES_RESPONSE_ENCRYPTION"
+        default: return ""
+        }
     }
 }

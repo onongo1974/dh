@@ -9,10 +9,21 @@ enum VehicleDataMapper {
 
     static func snapshot(from data: CarServer_VehicleData) -> VehicleSnapshot {
         var s = VehicleSnapshot()
-        s.updatedAt = Date()
+        merge(data, into: &s)
+        return s
+    }
+
+    /// Merges only the states present in `data` into `s`.
+    ///
+    /// build-13 requests one category per BLE message (DRIVE / CHARGE / CLIMATE
+    /// / CLOSURES / TIRE), so a partial response must never reset the fields
+    /// that belong to the other categories.
+    static func merge(_ data: CarServer_VehicleData, into s: inout VehicleSnapshot) {
+        var changed = false
 
         // MARK: Drive state (speed, gear, power)
         if data.hasDriveState {
+            changed = true
             let drive = data.driveState
 
             if drive.hasShiftState, let type = drive.shiftState.type {
@@ -42,6 +53,7 @@ enum VehicleDataMapper {
 
         // MARK: Charge state (battery, range, charging)
         if data.hasChargeState {
+            changed = true
             let charge = data.chargeState
 
             let level = charge.usableBatteryLevel > 0 ? charge.usableBatteryLevel : charge.batteryLevel
@@ -69,6 +81,7 @@ enum VehicleDataMapper {
 
         // MARK: Tire pressure (bar -> PSI)
         if data.hasTirePressureState {
+            changed = true
             let tp = data.tirePressureState
             if tp.optionalTpmsPressureFl != nil { s.tiresPSI.frontLeft = Double(tp.tpmsPressureFl) * barToPSI }
             if tp.optionalTpmsPressureFr != nil { s.tiresPSI.frontRight = Double(tp.tpmsPressureFr) * barToPSI }
@@ -78,6 +91,7 @@ enum VehicleDataMapper {
 
         // MARK: Closures (doors, trunk, frunk, lock)
         if data.hasClosuresState {
+            changed = true
             let closures = data.closuresState
             s.doorDriverFront = closures.optionalDoorOpenDriverFront != nil && closures.doorOpenDriverFront
             s.doorPassengerFront = closures.optionalDoorOpenPassengerFront != nil && closures.doorOpenPassengerFront
@@ -92,6 +106,7 @@ enum VehicleDataMapper {
 
         // MARK: Climate
         if data.hasClimateState {
+            changed = true
             let climate = data.climateState
             s.climateOn = climate.isClimateOn
             if climate.optionalInsideTempCelsius != nil {
@@ -102,6 +117,8 @@ enum VehicleDataMapper {
             }
         }
 
-        return s
+        if changed {
+            s.updatedAt = Date()
+        }
     }
 }
