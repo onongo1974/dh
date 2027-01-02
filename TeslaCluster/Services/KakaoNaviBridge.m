@@ -111,6 +111,7 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
 @property (nonatomic, strong, nullable) KNLane *currentLane;
 
 @property (nonatomic, assign) BOOL lifecycleObserversInstalled;
+@property (nonatomic, assign) BOOL nativeLocButtonHidden;
 
 @property (nonatomic, assign) BOOL fallbackStartValid;
 @property (nonatomic, assign) double fallbackLatitude;
@@ -660,6 +661,182 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     [self startGuidanceToPlace:place viaPlaces:nil priority:0 avoidFare:NO completion:completion];
 }
 
+/// 출발지(KNSDK GPS 최근 위치 → CoreLocation 대체 위치)·목적지·경유지를 KNPOI 로 준비합니다.
+/// - (BOOL) 반환값이 NO 이면 errorText 에 이유가 들어갑니다.
+- (BOOL)prepareTripPoisForPlace:(KakaoNaviPlace *)place
+                      viaPlaces:(NSArray<KakaoNaviPlace *> * _Nullable)viaPlaces
+                       startPoi:(KNPOI * _Nullable * _Nullable)outStart
+                        goalPoi:(KNPOI * _Nullable * _Nullable)outGoal
+                       viaPois:(NSArray<KNPOI *> * _Nullable * _Nullable)outVias
+                      errorText:(NSString * _Nullable * _Nullable)outError {
+    KNSDK *sdk = [KNSDK sharedInstance];
+    if (sdk == nil) {
+        if (outError) { *outError = @"KNSDK를 사용할 수 없습니다."; }
+        return NO;
+    }
+    if (place == nil) {
+        if (outError) { *outError = @"목적지 정보가 없습니다."; }
+        return NO;
+    }
+
+    // 출발지: KNSDK GPS 최근 위치(KATEC) → 없으면 CoreLocation WGS84 변환값.
+    IntPoint startPoint = IntPointMake(0, 0);
+    BOOL hasStart = NO;
+    KNGPSData *gps = sdk.sharedGpsManager.recentGpsData;
+    if (gps != nil && gps.valid && gps.pos.x > 0 && gps.pos.y > 0) {
+        startPoint = IntPointMake((SInt32)llround(gps.pos.x), (SInt32)llround(gps.pos.y));
+        hasStart = YES;
+    } else if (self.fallbackStartValid) {
+        startPoint = [sdk convertWGS84ToKATECWithLongitude:self.fallbackLongitude latitude:self.fallbackLatitude];
+        hasStart = (startPoint.x != 0 || startPoint.y != 0);
+    }
+    if (!hasStart) {
+        if (outError) { *outError = @"현재 위치를 확인하지 못했습니다. 위치 권한을 허용하고 잠시 뒤 다시 시도해 주세요."; }
+        return NO;
+    }
+
+    NSInteger goalX = place.katecX;
+    NSInteger goalY = place.katecY;
+    if ((goalX == 0 || goalY == 0) && place.latitude != 0.0 && place.longitude != 0.0) {
+        IntPoint converted = [sdk convertWGS84ToKATECWithLongitude:place.longitude latitude:place.latitude];
+        if (converted.x != 0 || converted.y != 0) {
+            goalX = converted.x;
+            goalY = converted.y;
+        }
+    }
+    if (goalX == 0 || goalY == 0) {
+        if (outError) { *outError = @"목적지 좌표를 확인하지 못했습니다. 다른 검색 결과를 선택해 주세요."; }
+        return NO;
+    }
+
+    KNPOI *startPoi = [[KNPOI alloc] initWithName:@"현재 위치" x:startPoint.x y:startPoint.y];
+    NSString *goalAddress = place.address.length > 0 ? place.address : @"";
+    KNPOI *goalPoi = [[KNPOI alloc] initWithName:place.name x:(SInt32)goalX y:(SInt32)goalY address:goalAddress];
+
+    NSMutableArray<KNPOI *> *viaPois = [NSMutableArray array];
+    for (KakaoNaviPlace *v in viaPlaces) {
+        if (v == nil) { continue; }
+        NSInteger vx = v.katecX;
+        NSInteger vy = v.katecY;
+        if ((vx == 0 || vy == 0) && v.latitude != 0.0 && v.longitude != 0.0) {
+            IntPoint convertedVia = [sdk convertWGS84ToKATECWithLongitude:v.longitude latitude:v.latitude];
+            vx = convertedVia.x;
+            vy = convertedVia.y;
+        }
+        if (vx == 0 || vy == 0) { continue; }
+        NSString *viaName = v.name.length > 0 ? v.name : @"경유지";
+        KNPOI *viaPoi = [[KNPOI alloc] initWithName:viaName x:(SInt32)vx y:(SInt32)vy address:(v.address.length > 0 ? v.address : @"")];
+        [viaPois addObject:viaPoi];
+    }
+
+    if (outStart) { *outStart = startPoi; }
+    if (outGoal) { *outGoal = goalPoi; }
+    if (outVias) { *outVias = viaPois; }
+    return YES;
+}
+
+#pragma mark - Route options (실제 KNSDK 경로 계산)
+
+- (void)requestRouteOptionsToPlace:(KakaoNaviPlace *)place
+                        viaPlaces:(NSArray<KakaoNaviPlace *> * _Nullable)viaPlaces
+                       completion:(void (^)(NSArray<NSDictionary<NSString *, id> *> * _Nullable, NSString * _Nullable))completion {
+    void (^finish)(NSArray *, NSString *) = ^(NSArray *options, NSString *message) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) { completion(options, message); }
+        });
+    };
+    if (!self.isInitialized) {
+        finish(nil, @"카카오내비 SDK가 아직 준비되지 않았습니다. 설정에서 앱 키를 확인해 주세요.");
+        return;
+    }
+    KNSDK *sdk = [KNSDK sharedInstance];
+    if (sdk == nil) {
+        finish(nil, @"KNSDK를 사용할 수 없습니다.");
+        return;
+    }
+
+    KNPOI *startPoi = nil;
+    KNPOI *goalPoi = nil;
+    NSArray<KNPOI *> *viaPois = nil;
+    NSString *prepareError = nil;
+    if (![self prepareTripPoisForPlace:place
+                             viaPlaces:viaPlaces
+                              startPoi:&startPoi
+                               goalPoi:&goalPoi
+                              viaPois:&viaPois
+                             errorText:&prepareError]) {
+        finish(nil, prepareError ?: @"경로를 계산할 수 없습니다.");
+        return;
+    }
+
+    [sdk makeTripWithStart:startPoi
+                      goal:goalPoi
+                      vias:(viaPois.count > 0 ? viaPois : nil)
+                completion:^(KNError * _Nullable error, KNTrip * _Nullable trip) {
+        if (error != nil || trip == nil) {
+            finish(nil, error != nil ? [self messageForError:error] : @"경로를 만들지 못했습니다.");
+            return;
+        }
+        // 테슬라 모델 Y(전기차) 기준 — 길안내 시작(beginGuidanceWithTrip:)과 같은 설정입니다.
+        if (trip.routeConfig == nil) {
+            trip.routeConfig = [[KNRouteConfiguration alloc] initWithCarType:KNCarType_1
+                                                                        fuel:KNCarFuel_Electric
+                                                                   useHipass:NO
+                                                                       usage:KNCarUsage_Default];
+        }
+        // 5개 옵션을 같은 KNTrip 으로 순차 계산합니다. (KNRoute.totalDist=거리 m, totalTime=시간 s, totalCost=통행료 원)
+        NSArray<NSDictionary<NSString *, id> *> *specs = @[
+            @{@"key": @"rec",  @"priority": @(KNRoutePriority_Recommand), @"avoid": @(KNRouteAvoidOption_None)},
+            @{@"key": @"fast", @"priority": @(KNRoutePriority_Time),      @"avoid": @(KNRouteAvoidOption_None)},
+            @{@"key": @"wide", @"priority": @(KNRoutePriority_WideWay),   @"avoid": @(KNRouteAvoidOption_None)},
+            @{@"key": @"free", @"priority": @(KNRoutePriority_Distance),  @"avoid": @(KNRouteAvoidOption_Fare)},
+            @{@"key": @"hw",   @"priority": @(KNRoutePriority_HighWay),   @"avoid": @(KNRouteAvoidOption_None)},
+        ];
+        NSMutableArray<NSDictionary<NSString *, id> *> *results = [NSMutableArray array];
+        __block NSString *lastError = nil;
+        __block NSInteger failCount = 0;
+        __block void (^runNext)(NSInteger);
+        runNext = ^(NSInteger idx) {
+            if (idx >= (NSInteger)specs.count) {
+                if (results.count > 0) {
+                    finish([results copy], nil);
+                } else {
+                    finish(nil, lastError ?: @"경로를 계산하지 못했습니다.");
+                }
+                return;
+            }
+            NSDictionary<NSString *, id> *spec = specs[(NSUInteger)idx];
+            NSString *key = spec[@"key"];
+            KNRoutePriority priority = (KNRoutePriority)[spec[@"priority"] integerValue];
+            SInt32 avoid = (SInt32)[spec[@"avoid"] integerValue];
+            [trip routeWithPriority:priority
+                       avoidOptions:avoid
+                         completion:^(KNError * _Nullable routeError, NSArray<KNRoute *> * _Nullable routes) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (routeError == nil && routes.count > 0) {
+                        KNRoute *route = routes.firstObject;
+                        SInt32 dist = route.totalDist;
+                        SInt32 time = route.totalTime;
+                        SInt32 cost = route.totalCost;
+                        [results addObject:@{
+                            @"key": key,
+                            @"distanceM": @(MAX(0, dist)),
+                            @"timeS": @(MAX(0, time)),
+                            @"tollWon": @(MAX(-1, cost))
+                        }];
+                    } else {
+                        failCount += 1;
+                        if (routeError != nil) { lastError = [self messageForError:routeError]; }
+                        [self writeLog:[NSString stringWithFormat:@"경로 옵션 %@ 계산 실패: %@", key, lastError ?: @"경로 없음"]];
+                    }
+                    runNext(idx + 1);
+                });
+            }];
+        };
+        runNext(0);
+    }];
+}
+
 - (void)startGuidanceToPlace:(KakaoNaviPlace *)place
                    viaPlaces:(NSArray<KakaoNaviPlace *> * _Nullable)viaPlaces
                     priority:(NSInteger)priority
@@ -884,6 +1061,12 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     self.currentDirection = nil;
     self.nextDirection = nil;
     self.currentLane = nil;
+    if (self.nativeLocButtonHidden) {
+        self.nativeLocButtonHidden = NO;
+        if ([self.delegate respondsToSelector:@selector(bridgeDidChangeNativeLocButtonHidden:)]) {
+            [self.delegate bridgeDidChangeNativeLocButtonHidden:NO];
+        }
+    }
 
     if (self.state == KakaoNaviBridgeStateGuiding || self.state == KakaoNaviBridgeStateRouting) {
         [self setStateAndNotify:(self.isInitialized ? KakaoNaviBridgeStateReady : KakaoNaviBridgeStateIdle) message:nil];
@@ -915,6 +1098,60 @@ static NSString * const kKakaoNaviUserKeyDefaultsKey = @"kakaoNaviUserKey";
     if (mapView.superview == nv && mapView.hidden) {
         mapView.hidden = NO;
     }
+    // 지도(mapView) 안에 자체 버튼으로 붙어 있는 카카오 "현위치로" 버튼은
+    // 공개 숨김 옵션이 없어서, 라벨 문구로 찾아 숨깁니다. (배터리·주행거리 HUD 와 겹침 방지)
+    BOOL hidCurrentLocationButton = [self hideNativeCurrentLocationButtonsInView:nv depth:0];
+    if (hidCurrentLocationButton != self.nativeLocButtonHidden) {
+        self.nativeLocButtonHidden = hidCurrentLocationButton;
+        if ([self.delegate respondsToSelector:@selector(bridgeDidChangeNativeLocButtonHidden:)]) {
+            [self.delegate bridgeDidChangeNativeLocButtonHidden:hidCurrentLocationButton];
+        }
+    }
+}
+
+- (BOOL)viewLooksLikeCurrentLocationButton:(UIView *)view {
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    if (view.accessibilityLabel.length > 0) { [texts addObject:view.accessibilityLabel]; }
+    if ([view isKindOfClass:[UIButton class]]) {
+        UIButton *button = (UIButton *)view;
+        if (button.currentTitle.length > 0) { [texts addObject:button.currentTitle]; }
+        if (button.titleLabel.text.length > 0) { [texts addObject:button.titleLabel.text]; }
+    } else if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)view;
+        if (label.text.length > 0) { [texts addObject:label.text]; }
+    }
+    for (NSString *text in texts) {
+        if ([text containsString:@"현위치로"] || [text containsString:@"내 위치"] || [text containsString:@"현재 위치로"]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (BOOL)hideNativeCurrentLocationButtonsInView:(UIView *)view depth:(NSInteger)depth {
+    if (view == nil || depth > 12) { return NO; }
+    BOOL hidAny = NO;
+    for (UIView *sub in view.subviews) {
+        if ([self viewLooksLikeCurrentLocationButton:sub]) {
+            // 라벨만 숨기면 버튼 배경이 남으므로 작은 컨트롤 조상까지 함께 숨깁니다.
+            UIView *target = sub;
+            while (target.superview != nil && target.superview != view &&
+                   target.superview.bounds.size.width > 0 && target.superview.bounds.size.width < 260 &&
+                   target.superview.bounds.size.height > 0 && target.superview.bounds.size.height < 90) {
+                target = target.superview;
+            }
+            if (target != view) {
+                if (!target.hidden) { target.hidden = YES; }
+                if (target.userInteractionEnabled) { target.userInteractionEnabled = NO; }
+                hidAny = YES;
+                continue;
+            }
+        }
+        if ([self hideNativeCurrentLocationButtonsInView:sub depth:depth + 1]) {
+            hidAny = YES;
+        }
+    }
+    return hidAny;
 }
 
 #pragma mark - Turn-by-turn / lane guide

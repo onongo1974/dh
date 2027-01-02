@@ -140,6 +140,34 @@
     body.app-mode .top-status { top: max(14px, calc(env(safe-area-inset-top, 0px) + 6px)); }
     body.app-mode .top-right-bar { top: max(20px, calc(env(safe-area-inset-top, 0px) + 8px)); }
     body.app-mode .lane-pill-wrap { bottom: max(28px, calc(env(safe-area-inset-bottom, 0px) + 8px)); }
+    /* 가로 주행: 카카오 지도 우하단 3D 버튼(실기기 기준 X 약 846~897pt)과 ETA 카드가
+       겹치지 않도록 ETA 카드를 왼쪽으로 충분히 이동합니다. */
+    body.app-mode:not(.mode-portrait) .eta-card.hud-right-pad {
+      right: max(106px, calc(env(safe-area-inset-right, 0px) + 48px));
+    }
+    /* ETA 카드와 하단 차선 안내 알약이 겹치지 않게 차선 알약을 왼쪽으로 이동 */
+    body.app-mode:not(.mode-portrait) .lane-pill-wrap {
+      left: 324px;
+    }
+    /* 카카오 지도 좌하단 "현위치로" 버튼(약 X 189~313pt)과 배터리·주행거리 줄이
+       겹치지 않도록 왼쪽 안쪽에 배치합니다. (버튼을 숨긴 것이 확인되면 원래 정렬로 복귀) */
+    body.app-mode:not(.mode-portrait) .battery-pill {
+      left: max(10px, calc(env(safe-area-inset-left, 0px) - 49px)) !important;
+      width: 174px;
+    }
+    body.app-mode:not(.mode-portrait).native-loc-hidden .battery-pill {
+      left: max(52px, calc(env(safe-area-inset-left, 0px) + 4px)) !important;
+      width: 192px;
+    }
+    /* 앱 모드 세로 경로 선택: 가짜 경로 곡선 SVG·데모 말풍선은 절대 보이지 않고
+       실측 요약 헤더로 대체합니다. */
+    body.app-mode .p-route-svg,
+    body.app-mode .p-map-callout,
+    body.app-mode .p-map-callout.picked {
+      display: none !important;
+    }
+    body.app-mode .p-stab-demo { display: none !important; }
+    body.app-mode .p-route-apphead { display: block; }
     /* 앱 모드 세로: 검색·경로 화면을 실제 폰 화면 전체에 꽉 채움 */
     body.app-mode .portrait-wrap {
       display: none;
@@ -171,8 +199,10 @@
     body.app-mode .portrait-home-bar {
       display: none;
     }
+    /* 세로 경로 시트: .portrait-screen 이 이미 아래 safe-area(홈 인디케이터)만큼 안쪽 여백을
+       두므로, 시트는 10px 만 더 남기고 콘텐츠 높이에 딱 맞게 끝납니다. */
     body.app-mode .portrait-screen .p-route-sheet {
-      padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+      padding-bottom: 10px;
     }
 
     /* ---------- PC 상단 헤더 ---------- */
@@ -1912,7 +1942,10 @@
       left: 0;
       right: 0;
       bottom: 0;
-      height: 68%;
+      /* 5개 카드 내용 높이에 맞춰 늘어나고, 화면이 작을 때만 스크롤됩니다.
+         (고정 68% 높이일 때 5번째 카드 아래에 검은 여백이 크게 남던 문제 수정) */
+      height: auto;
+      max-height: 74%;
       z-index: 6;
       background: #0b0f17;
       border-radius: 24px 24px 0 0;
@@ -1926,6 +1959,7 @@
     }
     .p-route-screen.sheet-down .p-route-sheet {
       height: 38%;
+      max-height: 38%;
     }
     .p-sheet-grab {
       width: 36px;
@@ -1964,6 +1998,113 @@
       gap: 7px;
       padding-right: 1px;
     }
+    /* 앱 모드 세로 경로 선택: 가짜 지도 대신 보여 주는 출발→목적지 실측 요약 헤더 */
+    .p-route-apphead {
+      display: none;
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      top: 68px;
+      z-index: 5;
+      padding: 14px 16px 16px;
+      border-radius: 18px;
+      background: #141b27;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+    }
+    .p-ah-kicker {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #60a5fa;
+      letter-spacing: 0.02em;
+    }
+    .p-ah-od {
+      margin-top: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .p-ah-od .arr { color: #64748b; margin: 0 5px; }
+    .p-ah-dest {
+      margin-top: 3px;
+      font-size: 22px;
+      font-weight: 800;
+      color: #f8fafc;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .p-ah-summary {
+      margin-top: 12px;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-height: 30px;
+    }
+    .p-ah-tag {
+      font-size: 12px;
+      font-weight: 700;
+      color: #dbeafe;
+      background: rgba(59, 130, 246, 0.24);
+      border: 1px solid rgba(96, 165, 250, 0.45);
+      border-radius: 999px;
+      padding: 3px 9px;
+    }
+    .p-ah-time {
+      font-size: 24px;
+      font-weight: 800;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+    .p-ah-meta {
+      font-size: 13px;
+      font-weight: 600;
+      color: #67e8f9;
+      font-variant-numeric: tabular-nums;
+    }
+    .p-ah-loading {
+      font-size: 15px;
+      font-weight: 700;
+      color: #94a3b8;
+    }
+    .p-ah-error {
+      font-size: 13px;
+      font-weight: 600;
+      color: #fca5a5;
+    }
+    .p-route-error {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 16px 14px;
+      border-radius: 14px;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      color: #fecaca;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .p-route-retry {
+      align-self: flex-start;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: none;
+      background: #2563eb;
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .p-rcard.loading { opacity: 0.82; }
+    .p-rcard-time.loading { font-size: 14.5px; font-weight: 700; color: #94a3b8; }
     .p-rcard {
       width: 100%;
       padding: 10px 11px;
@@ -2357,8 +2498,8 @@
             <div class="music-bar hud-left-pad" id="musicBar">
               <span class="music-note">♪</span>
               <div class="music-meta">
-                <span class="music-title" id="uiMusicTitle">어떻게 이별까지 사랑하겠어, 널 사랑하는 거지</span>
-                <span class="music-artist" id="uiMusicArtist">악뮤 (AKMU)</span>
+                <span class="music-title" id="uiMusicTitle"></span>
+                <span class="music-artist" id="uiMusicArtist"></span>
               </div>
             </div>
 
@@ -2381,8 +2522,8 @@
                 <path d="M14 5l6 5.5-6 5.5v-3.5H9.5c-1.4 0-2.5 1.1-2.5 2.5v5H4v-5c0-3 2.5-5.5 5.5-5.5H14V5z"/>
               </svg>
               <div class="tbt-text">
-                <div class="tbt-dist"><span id="uiTbtDist">320</span><small>m</small></div>
-                <div class="tbt-road" id="uiTbtRoad">영동대로</div>
+                <div class="tbt-dist"><span id="uiTbtDist"></span><small>m</small></div>
+                <div class="tbt-road" id="uiTbtRoad"></div>
               </div>
             </div>
 
@@ -2401,7 +2542,7 @@
 
             <!-- 하단 차선 안내 알약 -->
             <div class="lane-pill-wrap" id="uiLaneWrap">
-              <div class="lane-dist-tag" id="uiLaneDist">450m</div>
+              <div class="lane-dist-tag" id="uiLaneDist"></div>
               <div class="lane-pill" id="uiLanePill">
                 <!-- 유턴 (비활성) -->
                 <svg class="lane-icon" viewBox="0 0 24 28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
@@ -2544,8 +2685,8 @@
           <!-- 기존 길안내가 유지 중일 때 표시되는 미니 배너 -->
           <div class="p-active-nav-banner" id="pActiveNavBanner">
             <div class="p-anb-info">
-              <span class="p-anb-tag">● 길안내 유지 중 · <span id="pAnbDist">450m</span></span>
-              <span class="p-anb-dest" id="pAnbDest">스타벅스 서울웨이브아트센터점</span>
+              <span class="p-anb-tag">● 길안내 유지 중<span id="pAnbDist"></span></span>
+              <span class="p-anb-dest" id="pAnbDest"></span>
             </div>
             <div class="p-anb-actions">
               <button class="p-anb-btn resume" id="pAnbResume" type="button">↩ 복귀</button>
@@ -2585,7 +2726,7 @@
           <div class="p-route-screen">
             <div class="p-route-topbar">
               <button class="p-back-btn" id="btnRouteBack" type="button" title="검색으로 돌아가기">←</button>
-              <div class="p-od-inline">현위치<span class="arr">→</span><span id="pRouteDestName">스타벅스 서울웨이브아트센터점</span></div>
+              <div class="p-od-inline">현위치<span class="arr">→</span><span id="pRouteDestName"></span></div>
               <button class="p-plus-btn" id="pPlusBtn" type="button" title="경유지 추가">+</button>
             </div>
 
@@ -2619,11 +2760,18 @@
               </svg>
               <div class="p-map-callout picked" id="pCalloutPicked">
                 <div class="co-tag" id="pCalloutTag">내비추천</div>
-                <div class="co-time" id="pCalloutTime">32분</div>
+                <div class="co-time" id="pCalloutTime">--</div>
               </div>
               <div class="p-map-callout" id="pCalloutRec" style="display:none;">
                 <div class="co-tag">내비추천</div>
-                <div class="co-time" id="pCalloutRecTime">32분</div>
+                <div class="co-time" id="pCalloutRecTime">--</div>
+              </div>
+              <!-- 앱 모드: 가짜 경로 곡선 대신 출발→목적지 + 실측 경로 요약 -->
+              <div class="p-route-apphead" id="pRouteAppHead">
+                <div class="p-ah-kicker">경로 선택</div>
+                <div class="p-ah-od">현위치<span class="arr">→</span><span id="pAhOdDest"></span></div>
+                <div class="p-ah-dest" id="pAhDest"></div>
+                <div class="p-ah-summary" id="pAhSummary"><span class="p-ah-loading">경로를 계산 중…</span></div>
               </div>
             </div>
 
@@ -2633,7 +2781,7 @@
               </button>
               <div class="p-sheet-tabs">
                 <span class="p-stab active">실시간</span>
-                <span class="p-stab">어린이 안심</span>
+                <span class="p-stab p-stab-demo">어린이 안심</span>
               </div>
               <div class="p-route-cards" id="pRouteCards"></div>
             </div>
@@ -2720,29 +2868,29 @@
       islandSide: 'left',
       lightMap: false,
       autoDrive: true,
-      tbtVisible: true,
-      laneVisible: true,
+      tbtVisible: false,
+      laneVisible: false,
       lanes: null,
       rangeKm: null,
       hudMode: 'off', // off | flip-y | flip-x
-      tbtDist: 320,
-      tbtRoad: '영동대로',
-      laneDist: 450,
-      remainDistanceM: 3300,
-      remainTimeS: 840,
-      etaProgress: 0.45,
-      etaTrafficDemo: true,
-      showCam: true,
-      overspeedAlert: true,
-      speedLimit: 80,
-      camType: '고정식 단속',
-      camDist: 350,
+      tbtDist: 0,
+      tbtRoad: '',
+      laneDist: 0,
+      remainDistanceM: null,
+      remainTimeS: null,
+      etaProgress: null,
+      etaTrafficDemo: false,
+      showCam: false,
+      overspeedAlert: false,
+      speedLimit: 0,
+      camType: '',
+      camDist: 0,
       efficiencyKmPerKwh: 6.2,
       tpmsAlert: false,
       tpmsText: '⚠ 공기압 · 뒷좌 36 psi',
-      showMusic: true,
-      musicTitle: '어떻게 이별까지 사랑하겠어, 널 사랑하는 거지',
-      musicArtist: '악뮤 (AKMU)'
+      showMusic: false,
+      musicTitle: '',
+      musicArtist: ''
     };
 
     const $ = (id) => document.getElementById(id);
@@ -2750,6 +2898,29 @@
     // WKWebView(MyNv 앱) 안에서 실행 중인지 판별합니다. (?mode=app 또는 teslaBridge 핸들러 존재)
     const APP_MODE = new URLSearchParams(location.search).get('mode') === 'app' ||
       !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.teslaBridge);
+
+    // 오프라인 PC 데모(앱 아님)에서만 보이는 샘플 값입니다. 앱 모드에서는 절대 쓰지 않습니다.
+    if (!APP_MODE) {
+      Object.assign(state, {
+        tbtVisible: true,
+        laneVisible: true,
+        showCam: true,
+        overspeedAlert: true,
+        speedLimit: 80,
+        camType: '고정식 단속',
+        camDist: 350,
+        tbtDist: 320,
+        tbtRoad: '영동대로',
+        laneDist: 450,
+        remainDistanceM: 3300,
+        remainTimeS: 840,
+        etaProgress: 0.45,
+        etaTrafficDemo: true,
+        showMusic: true,
+        musicTitle: '어떻게 이별까지 사랑하겠어, 널 사랑하는 거지',
+        musicArtist: '악뮤 (AKMU)'
+      });
+    }
 
     // JS → Swift 브리지 메시지
     function bridgeSend(type, extra = {}) {
@@ -3716,6 +3887,58 @@
         state.lanes = Array.isArray(lanes) ? lanes : null;
         renderLanes();
       },
+      // 카카오 KNSDK가 실제로 계산한 5개 경로 옵션 (거리 m·시간 s·통행료 원)
+      setRouteOptions(payload) {
+        const p = payload || {};
+        if (p.requestId != null && String(p.requestId) !== String(routeOptionsRequestId)) return;
+        routeOptionsLoading = false;
+        const options = Array.isArray(p.options) ? p.options : [];
+        if (p.error || options.length === 0) {
+          routeOptionsError = p.message || '경로를 계산하지 못했습니다.';
+          currentRouteOptions = [];
+          renderPortraitRouteCards();
+          updatePortraitRouteSummary();
+          return;
+        }
+        routeOptionsError = '';
+        const byKey = {};
+        options.forEach((o) => { if (o && o.key) byKey[o.key] = o; });
+        const rec = byKey['rec'];
+        const fast = byKey['fast'];
+        currentRouteOptions = ROUTE_OPTION_DEFS.filter((d) => byKey[d.key]).map((d) => {
+          const o = byKey[d.key];
+          let label = d.label;
+          if (d.key === 'fast' && rec && fast && rec.timeS != null && fast.timeS != null) {
+            const diff = Math.round((Number(rec.timeS) - Number(fast.timeS)) / 60);
+            if (diff >= 1) label = `${diff}분 빠른`;
+          }
+          return {
+            key: d.key,
+            label,
+            ai: d.ai,
+            sub: d.sub,
+            km: formatRouteDistance(o.distanceM),
+            toll: formatRouteToll(o.tollWon),
+            time: formatRouteDuration(o.timeS),
+            loading: false
+          };
+        });
+        if (currentRouteOptions.length === 0) {
+          routeOptionsError = '경로를 계산하지 못했습니다.';
+          renderPortraitRouteCards();
+          updatePortraitRouteSummary();
+          return;
+        }
+        if (!currentRouteOptions.some((r) => r.key === selectedRouteKey)) {
+          selectedRouteKey = currentRouteOptions[0].key;
+        }
+        renderPortraitRouteCards();
+        selectRouteOption(selectedRouteKey);
+      },
+      // Swift가 카카오 지도 안의 "현위치로" 버튼을 숨겼을 때만 배터리 줄을 원래 정렬 위치로 복귀
+      setNativeLocButtonHidden(hidden) {
+        document.body.classList.toggle('native-loc-hidden', !!hidden);
+      },
       openRoutePreview(dest) {
         if (!dest) return;
         const item = {
@@ -3747,6 +3970,10 @@
     let currentRouteOptions = [];
     let pickingVia = false;
     let orientationLockUntil = 0;
+    let routeOptionsRequestId = '';
+    let routeOptionsSeq = 0;
+    let routeOptionsLoading = false;
+    let routeOptionsError = '';
 
     // 세로↔가로 전환 요청: 화면을 먼저 바꾸고 네이티브에 기기 회전을 요청합니다.
     function requestOrientation(portrait) {
@@ -3760,7 +3987,7 @@
       $('pActiveNavBanner').classList.toggle('show', show);
       if (show) {
         $('pAnbDest').textContent = activeNavName;
-        $('pAnbDist').textContent = `${Math.max(0, Math.round(state.tbtDist))}m 앞`;
+        $('pAnbDist').textContent = state.tbtDist > 0 ? ` · ${Math.max(0, Math.round(state.tbtDist))}m 앞` : '';
       }
       renderEta();
     }
@@ -3785,47 +4012,133 @@
       $('pRouteView').classList.toggle('active', step === 'route');
     }
 
+    // 세로 경로 선택 카드 5종. 실제 거리·시간·통행료는 카카오 KNSDK(KNTrip routeWithPriority:)가 계산한
+    // 값만 표시합니다. 앱 모드에서 응답 전에는 '계산 중…', 통행료를 못 받으면 '확인 불가'로 표시하며
+    // 가짜 숫자를 절대 지어내지 않습니다.
+    const ROUTE_OPTION_DEFS = [
+      { key: 'rec',  label: '내비추천',     ai: true,  sub: '' },
+      { key: 'fast', label: '빠른/최단',    ai: false, sub: '' },
+      { key: 'wide', label: '큰길 우선',    ai: false, sub: '' },
+      { key: 'free', label: '무료도로',     ai: false, sub: '' },
+      { key: 'hw',   label: '고속도로 우선', ai: false, sub: '' }
+    ];
+
+    function escapeHtml(value) {
+      return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function formatRouteDistance(m) {
+      if (m == null || !isFinite(Number(m))) return '확인 불가';
+      const meters = Number(m);
+      if (meters >= 1000) return `${(meters / 1000).toFixed(1)}km`;
+      return `${Math.max(0, Math.round(meters))}m`;
+    }
+
+    function formatRouteDuration(sec) {
+      if (sec == null || !isFinite(Number(sec))) return '확인 불가';
+      const s = Number(sec);
+      if (s <= 0) return '확인 불가';
+      return fmtDur(Math.max(1, Math.round(s / 60)));
+    }
+
+    function formatRouteToll(won) {
+      if (won == null || !isFinite(Number(won)) || Number(won) < 0) return '확인 불가';
+      const value = Math.round(Number(won));
+      if (value === 0) return '무료';
+      return `${String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}원`;
+    }
+
+    function loadingRouteOptions() {
+      return ROUTE_OPTION_DEFS.map((d) => ({
+        key: d.key, label: d.label, ai: d.ai, sub: d.sub,
+        km: '', toll: '', time: '계산 중…', loading: true
+      }));
+    }
+
+    function demoUsageRouteOptions() {
+      // 오프라인 PC 데모: 카카오 KNSDK 경로 API를 부를 수 없으므로 숫자를 지어내지 않고 안내만 표시
+      return ROUTE_OPTION_DEFS.map((d) => ({
+        key: d.key, label: d.label, ai: d.ai, sub: d.sub,
+        km: '', toll: '', time: '카카오내비 앱에서 계산', loading: false, demoOnly: true
+      }));
+    }
+
     function openPortraitRoutePreview(item) {
       selectedDestItem = item;
       pickingVia = false;
       $('pSearchInput').placeholder = '목적지, 도로명, 충전소 검색';
       $('pRouteDestName').textContent = item.via ? `${item.name} · 경유 ${item.via.name}` : item.name;
-      const baseKm = parseFloat(item.dist) || 16.4;
-      const recMin = Math.max(12, Math.round(baseKm * 1.95));
-      const fastMin = Math.max(10, Math.round(recMin * 0.92));
-      const diffMin = Math.max(1, recMin - fastMin);
-      const wideMin = Math.max(11, Math.round(recMin * 0.96));
-      const freeMin = Math.max(14, Math.round(recMin * 1.18));
+      const routeScreen = document.querySelector('.p-route-screen');
+      if (routeScreen) routeScreen.classList.remove('sheet-down');
+      showPortraitStep('route');
+      requestRouteOptionsForSelected();
+    }
 
-      currentRouteOptions = [
-        { key: 'rec', label: '내비추천', ai: true, km: `${baseKm.toFixed(1)}km`, toll: '1,000원', time: fmtDur(recMin), sub: '실시간 최적 경로' },
-        { key: 'fast', label: `${diffMin}분 빠른`, ai: false, km: `${(baseKm * 1.02).toFixed(1)}km`, toll: '1,800원', time: fmtDur(fastMin), sub: '' },
-        { key: 'wide', label: '큰길 우선', ai: false, km: `${(baseKm * 1.04).toFixed(1)}km`, toll: '1,200원', time: fmtDur(wideMin), sub: '' },
-        { key: 'free', label: '무료도로', ai: false, km: `${(baseKm * 1.03).toFixed(1)}km`, toll: '무료', time: fmtDur(freeMin), sub: '' },
-        { key: 'hw', label: '고속도로 우선', ai: false, km: `${(baseKm * 1.05).toFixed(1)}km`, toll: '1,500원', time: fmtDur(wideMin), sub: '' }
-      ];
-
+    // 선택한 목적지(·경유지)의 5개 경로 옵션을 요청합니다.
+    // 앱 모드: Swift → KNSDK(KNTrip routeWithPriority:) → window.TeslaCluster.setRouteOptions(실제 값)
+    function requestRouteOptionsForSelected() {
+      if (!selectedDestItem) return;
+      routeOptionsRequestId = `rq-${Date.now()}-${++routeOptionsSeq}`;
+      routeOptionsError = '';
+      routeOptionsLoading = true;
+      selectedRouteKey = 'rec';
+      currentRouteOptions = loadingRouteOptions();
       renderPortraitRouteCards();
       selectRouteOption('rec');
-      showPortraitStep('route');
+      if (!APP_MODE) {
+        routeOptionsLoading = false;
+        currentRouteOptions = demoUsageRouteOptions();
+        renderPortraitRouteCards();
+        selectRouteOption('rec');
+        return;
+      }
+      const item = selectedDestItem;
+      bridgeSend('routeOptions', {
+        requestId: routeOptionsRequestId,
+        destination: {
+          name: item.name || '',
+          address: item.sub || item.address || '',
+          lat: item.lat != null ? Number(item.lat) : null,
+          lng: item.lng != null ? Number(item.lng) : null
+        },
+        via: item.via ? {
+          name: item.via.name || '',
+          address: item.via.sub || item.via.address || '',
+          lat: item.via.lat != null ? Number(item.via.lat) : null,
+          lng: item.via.lng != null ? Number(item.via.lng) : null
+        } : null
+      });
     }
 
     function renderPortraitRouteCards() {
       const wrap = $('pRouteCards');
+      if (!wrap) return;
+      if (routeOptionsError && currentRouteOptions.length === 0) {
+        wrap.innerHTML = `
+          <div class="p-route-error">
+            <span>경로를 계산하지 못했습니다. ${escapeHtml(routeOptionsError)}</span>
+            <button class="p-route-retry" id="pRouteRetry" type="button">다시 시도</button>
+          </div>`;
+        const retry = $('pRouteRetry');
+        if (retry) retry.addEventListener('click', () => requestRouteOptionsForSelected());
+        return;
+      }
       wrap.innerHTML = currentRouteOptions.map((r) => `
-        <div class="p-rcard ${r.key === selectedRouteKey ? 'selected' : ''}" data-route="${r.key}">
+        <div class="p-rcard ${r.key === selectedRouteKey ? 'selected' : ''}${r.loading ? ' loading' : ''}" data-route="${r.key}">
           <div class="p-rcard-info">
             <div class="p-rcard-top">
               ${r.ai ? '<span class="p-ai-badge">AI</span>' : ''}
               <span class="p-rcard-tag">${r.label}</span>
-              <span>${r.km} | ${r.toll}</span>
+              ${(r.loading || r.demoOnly) ? '' : `<span>${r.km} | ${r.toll}</span>`}
             </div>
             <div class="p-rcard-bot">
-              <span class="p-rcard-time">${r.time}</span>
+              <span class="p-rcard-time${(r.loading || r.demoOnly) ? ' loading' : ''}">${r.time}</span>
               ${r.sub ? `<span class="p-rcard-sub">${r.sub}</span>` : ''}
             </div>
           </div>
-          <button class="p-go-btn" data-go="${r.key}" type="button" title="길안내 시작">↱</button>
+          ${(r.loading || r.demoOnly) ? '' : `<button class="p-go-btn" data-go="${r.key}" type="button" title="길안내 시작">↱</button>`}
         </div>
       `).join('');
 
@@ -3833,6 +4146,8 @@
         card.addEventListener('click', (e) => {
           if (e.target.dataset.go) {
             e.stopPropagation();
+            const picked = currentRouteOptions.find((r) => r.key === e.target.dataset.go);
+            if (!picked || picked.loading || picked.demoOnly) return;
             selectRouteOption(e.target.dataset.go);
             if (selectedDestItem) {
               if (APP_MODE) {
@@ -3846,9 +4161,38 @@
             setOrientationMode(false);
             return;
           }
+          const option = currentRouteOptions.find((r) => r.key === card.dataset.route);
+          if (!option || option.loading || option.demoOnly) return;
           selectRouteOption(card.dataset.route);
         });
       });
+    }
+
+    // 앱 모드 세로 경로 선택: 가짜 SVG 지도 대신 출발→목적지 + 선택한 실측 경로 요약을 표시합니다.
+    function updatePortraitRouteSummary() {
+      const od = $('pAhOdDest');
+      if (od) od.textContent = selectedDestItem ? (selectedDestItem.via ? `${selectedDestItem.name} · 경유 ${selectedDestItem.via.name}` : selectedDestItem.name) : '';
+      const destEl = $('pAhDest');
+      if (destEl) destEl.textContent = selectedDestItem ? selectedDestItem.name : '';
+      const sum = $('pAhSummary');
+      if (!sum) return;
+      if (routeOptionsLoading) {
+        sum.innerHTML = '<span class="p-ah-loading">경로를 계산 중…</span>';
+        return;
+      }
+      if (routeOptionsError) {
+        sum.innerHTML = `<span class="p-ah-error">${escapeHtml(routeOptionsError)}</span>`;
+        return;
+      }
+      const picked = currentRouteOptions.find((r) => r.key === selectedRouteKey);
+      if (!picked) { sum.innerHTML = ''; return; }
+      if (picked.demoOnly) {
+        sum.innerHTML = '<span class="p-ah-loading">카카오내비 앱에서 실제 경로를 계산합니다</span>';
+        return;
+      }
+      sum.innerHTML = `<span class="p-ah-tag">${escapeHtml(picked.label)}</span>`
+        + `<span class="p-ah-time">${escapeHtml(picked.time)}</span>`
+        + `<span class="p-ah-meta">${escapeHtml(picked.km)} · ${escapeHtml(picked.toll)}</span>`;
     }
 
     function selectRouteOption(key) {
@@ -3871,6 +4215,7 @@
         $('pCalloutRecTime').textContent = rec.time;
         $('pCalloutRec').style.display = key === 'rec' ? 'none' : 'block';
       }
+      updatePortraitRouteSummary();
     }
 
     // 바텀시트 손잡이: 탭 또는 상하 드래그로 5개 목록 슬라이딩

@@ -88,6 +88,11 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
 /// KNNaviView가 제거되었을 때.
 - (void)bridgeDidDetachNaviView NS_SWIFT_NAME(bridgeDidDetachNaviView());
 
+/// KNNaviView 지도 안의 카카오 "현위치로" 버튼을 찾아 숨겼는지 알려 줍니다.
+/// (숨기면 true → 웹 HUD 배터리·주행거리 줄을 원래 정렬 위치로 되돌립니다.)
+- (void)bridgeDidChangeNativeLocButtonHidden:(BOOL)hidden
+    NS_SWIFT_NAME(bridge(didChangeNativeLocButtonHidden:));
+
 /// 길안내가 끝났을 때(도착 후 닫기 등).
 - (void)bridgeDidEndGuidance NS_SWIFT_NAME(bridgeDidEndGuidance());
 
@@ -143,6 +148,15 @@ typedef NS_ENUM(NSInteger, KakaoNaviBridgeState) {
                    avoidFare:(BOOL)avoidFare
                   completion:(void (^ _Nullable)(BOOL success, NSString * _Nullable errorMessage))completion
     NS_SWIFT_NAME(startGuidance(to:via:priority:avoidFare:completion:));
+
+/// 현재 위치에서 place까지의 경로 옵션 5종(내비추천·빠른/최단·큰길 우선·무료도로·고속도로 우선)을
+/// 실제 카카오 KNSDK(KNTrip routeWithPriority:avoidOptions:)로 계산해 돌려줍니다.
+/// 결과 배열 항목 키: key(String: rec|fast|wide|free|hw), distanceM(Int, m), timeS(Int, s), tollWon(Int, 원)
+/// 계산에 성공한 옵션만 들어오며, 하나도 얻지 못하면 options=nil 과 errorMessage 를 돌려줍니다.
+- (void)requestRouteOptionsToPlace:(KakaoNaviPlace *)place
+                        viaPlaces:(NSArray<KakaoNaviPlace *> * _Nullable)viaPlaces
+                       completion:(void (^)(NSArray<NSDictionary<NSString *, id> *> * _Nullable options, NSString * _Nullable errorMessage))completion
+    NS_SWIFT_NAME(requestRouteOptions(to:via:completion:));
 
 /// 길안내를 종료하고 KNNaviView를 제거합니다.
 - (void)stopGuidance NS_SWIFT_NAME(stopGuidance());

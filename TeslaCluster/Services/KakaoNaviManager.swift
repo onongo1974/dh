@@ -137,6 +137,8 @@ final class KakaoNaviManager: NSObject, ObservableObject {
     @Published private(set) var isGuidanceActive: Bool = false
     @Published private(set) var naviFrames = NaviComponentFrames()
     @Published private(set) var turnGuide = TurnGuideState()
+    /// KNNaviView 지도 안의 카카오 "현위치로" 버튼을 찾아 숨겼는지 (웹 HUD 배터리 줄 정렬에 사용).
+    @Published private(set) var nativeLocButtonHidden: Bool = false
 
     @Published var searchResults: [KakaoNaviPlace] = []
     @Published private(set) var isSearching: Bool = false
@@ -454,6 +456,34 @@ final class KakaoNaviManager: NSObject, ObservableObject {
         resetGuidanceState(clearDestination: true)
     }
 
+    // MARK: - Route options (세로 경로 선택 화면 — 실제 KNSDK 경로 계산)
+
+    /// 현재 위치 → place(·경유지)까지의 5개 경로 옵션을 실제 KNSDK 로 계산합니다.
+    /// 결과: [["key": rec|fast|wide|free|hw, "distanceM": Int, "timeS": Int, "tollWon": Int], ...]
+    func fetchRouteOptions(to place: KakaoNaviPlace,
+                           via: [KakaoNaviPlace] = [],
+                           completion: @escaping ([[String: Any]]?, String?) -> Void) {
+        appendLog("경로 옵션 계산: \(place.name)" + (via.isEmpty ? "" : " (경유 \(via.count)곳)"))
+        bridge.requestRouteOptions(to: place, via: via) { [weak self] options, message in
+            if let self {
+                if let options, !options.isEmpty {
+                    self.appendLog("경로 옵션 \(options.count)개 계산 완료")
+                } else {
+                    self.appendLog("경로 옵션 계산 실패: \(message ?? "경로 없음")")
+                }
+            }
+            let list = (options ?? []).compactMap { $0 as? [String: Any] }
+            completion(list.isEmpty ? nil : list, message)
+        }
+    }
+
+    /// 좌표 없이 이름만 있는 요청(딜링크 등)에서 첫 번째 카카오 장소를 찾습니다.
+    func findFirstPlace(named name: String, completion: @escaping (KakaoNaviPlace?, String?) -> Void) {
+        bridge.search(query: name, page: 1) { places, message in
+            completion(places?.first, message)
+        }
+    }
+
     private func resetGuidanceState(clearDestination: Bool) {
         stopLayoutTimer()
         isGuidanceActive = false
@@ -653,6 +683,10 @@ extension KakaoNaviManager: KakaoNaviBridgeDelegate {
 
     func bridgeDidEndGuidance() {
         resetGuidanceState(clearDestination: true)
+    }
+
+    func bridge(didChangeNativeLocButtonHidden hidden: Bool) {
+        if nativeLocButtonHidden != hidden { nativeLocButtonHidden = hidden }
     }
 
     func bridgeNeedsLocationAuthorization() {

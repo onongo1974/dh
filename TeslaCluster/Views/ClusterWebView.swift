@@ -138,6 +138,7 @@ final class ClusterWebBridge: NSObject, ObservableObject {
 
     private var lastPayloadJSON = ""
     private var lastNativeMap: Bool?
+    private var lastNativeLocHidden: Bool?
     private var lastLanesJSON = ""
     private var lastSearchJSON = ""
 
@@ -192,6 +193,7 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         isWebReady = false
         lastPayloadJSON = ""
         lastNativeMap = nil
+        lastNativeLocHidden = nil
         lastLanesJSON = ""
         lastSearchJSON = ""
         touchState.isNativeMapVisible = false
@@ -205,6 +207,7 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         isWebReady = true
         lastPayloadJSON = ""
         lastNativeMap = nil
+        lastNativeLocHidden = nil
         lastLanesJSON = ""
         lastSearchJSON = ""
         // 저장된 HUD 모드를 먼저 적용합니다.
@@ -234,6 +237,15 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         if musicTick % 10 == 0 { refreshNowPlaying() }
         send(buildPayload(controller: controller, navi: navi))
         updateNativeMapFlag(controller: controller, navi: navi)
+        updateNativeLocHiddenFlag(controller: controller, navi: navi)
+    }
+
+    private func updateNativeLocHiddenFlag(controller: VehicleController, navi: KakaoNaviManager) {
+        let hidden = !controller.isDemoMode && navi.isGuidanceActive && navi.nativeLocButtonHidden
+        if lastNativeLocHidden != hidden {
+            lastNativeLocHidden = hidden
+            evaluate("window.TeslaCluster.setNativeLocButtonHidden(\(hidden ? "true" : "false"))")
+        }
     }
 
     private func evaluate(_ script: String) {
@@ -331,10 +343,10 @@ final class ClusterWebBridge: NSObject, ObservableObject {
             p["tpmsAlert"] = false
         }
 
-        // 재생 음악 (시스템 Now Playing)
+        // 재생 음악 (시스템 Now Playing — 실제 재생 중인 곡만)
         p["showMusic"] = musicTitle != nil
-        if let title = musicTitle { p["musicTitle"] = title }
-        if let artist = musicArtist { p["musicArtist"] = artist }
+        p["musicTitle"] = musicTitle ?? ""
+        p["musicArtist"] = musicArtist ?? ""
 
         // HUD 모드 (네이티브 설정에서 바꾸면 다음 tick 에 반영)
         p["hudMode"] = UserDefaults.standard.string(forKey: ClusterDisplayPrefs.hudModeKey) ?? "off"
@@ -461,11 +473,31 @@ final class ClusterWebBridge: NSObject, ObservableObject {
     }
 
     private func refreshNowPlaying() {
+        var title: String?
+        var artist: String?
+        // 1) 시스템 Now Playing (Apple Music·YouTube Music·Spotify 등 모든 재생 앱).
+        //    재생 중(playbackRate > 0)일 때만 표시하고, 일시정지·재생 종료면 숨깁니다.
         let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
-        let title = (info?[MPMediaItemPropertyTitle] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let artist = (info?[MPMediaItemPropertyArtist] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let newTitle = (title?.isEmpty ?? true) ? nil : title
-        let newArtist = (artist?.isEmpty ?? true) ? nil : artist
+        let rate = (info?[MPNowPlayingInfoPropertyPlaybackRate] as? NSNumber)?.doubleValue
+        if let rate, rate > 0.01 {
+            let rawTitle = (info?[MPMediaItemPropertyTitle] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawArtist = (info?[MPMediaItemPropertyArtist] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let rawTitle, !rawTitle.isEmpty { title = rawTitle }
+            if let rawArtist, !rawArtist.isEmpty { artist = rawArtist }
+        }
+        // 2) 미디어 보관함 접근이 이미 허용된 경우에만 시스템 음악 플레이어를 보조 확인.
+        //    (권한 요청 팝업은 띄우지 않습니다. 권한이 없거나 재생 중이 아니면 빈 상태 → 숨김)
+        if title == nil, MPMediaLibrary.authorizationStatus() == .authorized {
+            let player = MPMusicPlayerController.systemMusicPlayer
+            if player.playbackState == .playing, let item = player.nowPlayingItem {
+                let rawTitle = item.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawArtist = item.artist?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let rawTitle, !rawTitle.isEmpty { title = rawTitle }
+                if let rawArtist, !rawArtist.isEmpty { artist = rawArtist }
+            }
+        }
+        let newTitle = title
+        let newArtist = artist
         if newTitle != musicTitle { musicTitle = newTitle }
         if newArtist != musicArtist { musicArtist = newArtist }
     }
@@ -602,6 +634,8 @@ final class ClusterWebBridge: NSObject, ObservableObject {
             }
         case "startRoute":
             handleStartRoute(body)
+        case "routeOptions":
+            handleRouteOptionsRequest(body)
         case "stopNavigation":
             navi?.stopGuidance()
         case "search":
@@ -643,6 +677,63 @@ final class ClusterWebBridge: NSObject, ObservableObject {
         if let b = raw as? Bool { return b }
         if let n = raw as? NSNumber { return n.boolValue }
         return nil
+    }
+
+    /// 세로 경로 선택 화면: 선택한 목적지(·경유지)의 5개 경로 옵션을 실제 KNSDK 로 계산해 JS 로 돌려줍니다.
+    private func handleRouteOptionsRequest(_ body: [String: Any]) {
+        let requestId = (body["requestId"] as? String) ?? ""
+        guard let dest = body["destination"] as? [String: Any] else {
+            sendRouteOptionsError(requestId: requestId, message: "목적지 정보가 올바르지 않습니다.")
+            return
+        }
+        let name = ((dest["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = (dest["address"] as? String) ?? ""
+        let lat = doubleValue(dest["lat"])
+        let lng = doubleValue(dest["lng"])
+        let via = viaPlace(from: body["via"] as? [String: Any])
+
+        if let lat, let lng, isValidKoreaCoordinate(lat: lat, lng: lng) {
+            let place = KakaoNaviPlace.place(name: name.isEmpty ? address : name,
+                                             address: address,
+                                             longitude: lng,
+                                             latitude: lat)
+            requestRouteOptions(requestId: requestId, place: place, via: via)
+        } else if !name.isEmpty {
+            // 좌표가 없는 딜링크/경유지 → 이름으로 장소를 찾은 뒤 첫 결과로 계산합니다.
+            navi?.findFirstPlace(named: name) { [weak self] place, message in
+                guard let self else { return }
+                if let place {
+                    self.requestRouteOptions(requestId: requestId, place: place, via: via)
+                } else {
+                    self.sendRouteOptionsError(requestId: requestId, message: message ?? "목적지를 찾지 못했습니다.")
+                }
+            }
+        } else {
+            sendRouteOptionsError(requestId: requestId, message: "목적지 정보가 올바르지 않습니다.")
+        }
+    }
+
+    private func requestRouteOptions(requestId: String, place: KakaoNaviPlace, via: KakaoNaviPlace?) {
+        navi?.fetchRouteOptions(to: place, via: via.map { [$0] } ?? []) { [weak self] options, message in
+            guard let self else { return }
+            if let options, !options.isEmpty {
+                var payload: [String: Any] = ["requestId": requestId, "options": options]
+                payload["destinationName"] = place.name
+                if let json = Self.jsonString(payload) {
+                    self.evaluate("window.TeslaCluster.setRouteOptions(\(json))")
+                }
+            } else {
+                self.sendRouteOptionsError(requestId: requestId, message: message ?? "경로를 계산하지 못했습니다.")
+            }
+        }
+    }
+
+    private func sendRouteOptionsError(requestId: String, message: String) {
+        var payload: [String: Any] = ["requestId": requestId, "options": [], "message": message]
+        payload["error"] = true
+        if let json = Self.jsonString(payload) {
+            evaluate("window.TeslaCluster.setRouteOptions(\(json))")
+        }
     }
 
     private func handleStartRoute(_ body: [String: Any]) {
