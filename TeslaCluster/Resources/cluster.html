@@ -2557,6 +2557,7 @@
             <button class="search-clear" id="pSearchClear" type="button" title="지우기">×</button>
           </div>
           <div class="portrait-chips" id="pSearchChips">
+            <button class="cat-chip" data-cat="__fav__" type="button">즐겨찾기</button>
             <button class="cat-chip" data-cat="수퍼차저" type="button">수퍼차저</button>
             <button class="cat-chip" data-cat="EV충전" type="button">EV 충전소</button>
             <button class="cat-chip" data-cat="주차장" type="button">주차장</button>
@@ -2564,11 +2565,12 @@
             <button class="cat-chip" data-cat="마트" type="button">마트</button>
           </div>
           <div class="portrait-scroll">
-            <div class="portrait-sec">
+            <!-- 즐겨찾기 섹션: 칩의 '즐겨찾기'를 눌렀을 때만 표시 (기본·검색 중에는 숨김) -->
+            <div class="portrait-sec" id="pFavSec" style="display:none;">
               <div class="search-sec-title"><span>★ 즐겨찾기</span></div>
               <div class="p-list-card" id="pFavList"></div>
             </div>
-            <div class="portrait-sec">
+            <div class="portrait-sec" id="pDestSec">
               <div class="search-sec-title">
                 <span id="pRightListTitle">최근 목적지</span>
                 <button class="mini-icon-btn" id="pBtnClearRecent" type="button" style="font-size:11px;">전체삭제</button>
@@ -3518,6 +3520,8 @@
 
     function renderSearchLists() {
       const q = $('searchInput').value.trim().toLowerCase();
+      // 세로 화면에서 '즐겨찾기'(__fav__) 칩을 켠 채 가로로 넘어온 경우는 카테고리 없음으로 취급
+      const selCat = activeCat === '__fav__' ? '' : activeCat;
       $('searchClear').classList.toggle('show', q.length > 0 || !!activeCat);
 
       // 즐겨찾기
@@ -3550,8 +3554,8 @@
 
       // 오른쪽 목록: 검색어/카테고리 있으면 검색 결과, 없으면 최근 목적지
       let items;
-      if (q || activeCat) {
-        $('rightListTitle').textContent = activeCat ? `${activeCat} 검색 결과` : '검색 결과';
+      if (q || selCat) {
+        $('rightListTitle').textContent = selCat ? `${selCat} 검색 결과` : '검색 결과';
         $('btnClearRecent').style.display = 'none';
         if (APP_MODE) {
           // 앱 모드: 카카오(또는 Apple 지도 대체)가 돌려준 결과를 문자열로 다시 거르지 않고
@@ -3560,7 +3564,7 @@
           items = remotePlaces !== null ? remotePlaces : [];
         } else {
           items = SAMPLE_PLACES.filter((p) => {
-            const matchCat = !activeCat || p.cat === activeCat;
+            const matchCat = !selCat || p.cat === selCat;
             const sub = (p.sub || '').toLowerCase();
             const cat = (p.cat || '').toLowerCase();
             const matchQ = !q || p.name.toLowerCase().includes(q) || sub.includes(q) || cat.includes(q);
@@ -3980,33 +3984,46 @@
 
     function renderPortraitLists() {
       const q = $('pSearchInput').value.trim().toLowerCase();
+      // 칩의 '즐겨찾기'(__fav__)는 원격 카테고리가 아니라 저장된 즐겨찾기 목록으로의 전환입니다.
+      const favMode = activeCat === '__fav__' && !q;
+      const selCat = activeCat === '__fav__' ? '' : activeCat;
       $('pSearchClear').classList.toggle('show', q.length > 0 || !!activeCat);
 
-      const favEl = $('pFavList');
-      if (favs.length === 0) {
-        favEl.innerHTML = '<div class="empty-msg">별표(☆)를 눌러 즐겨찾기를 추가하세요</div>';
-      } else {
-        favEl.innerHTML = favs.map((f) => portraitRowHTML(f, { favRow: true })).join('');
-        favEl.querySelectorAll('.fav-item').forEach((row) => {
-          row.addEventListener('click', (e) => {
-            if (e.target.dataset.unfav) {
-              e.stopPropagation();
-              const target = favs.find((x) => x.id === e.target.dataset.unfav);
-              if (target) {
-                toggleFav(target);
-                renderPortraitLists();
+      // 즐겨찾기 섹션은 '즐겨찾기' 칩을 눌렀을 때만 펼칩니다.
+      // 기본 상태·검색어 입력 중에는 숨겨 최근 목적지/검색 결과가 칩 바로 아래에 보입니다.
+      const favSec = $('pFavSec');
+      favSec.style.display = favMode ? '' : 'none';
+      const destSec = $('pDestSec');
+      destSec.style.display = favMode ? 'none' : '';
+
+      if (favMode) {
+        const favEl = $('pFavList');
+        if (favs.length === 0) {
+          favEl.innerHTML = '<div class="empty-msg">별표(☆)를 눌러 즐겨찾기를 추가하세요</div>';
+        } else {
+          favEl.innerHTML = favs.map((f) => portraitRowHTML(f, { favRow: true })).join('');
+          favEl.querySelectorAll('.fav-item').forEach((row) => {
+            row.addEventListener('click', (e) => {
+              if (e.target.dataset.unfav) {
+                e.stopPropagation();
+                const target = favs.find((x) => x.id === e.target.dataset.unfav);
+                if (target) {
+                  toggleFav(target);
+                  renderPortraitLists();
+                }
+                return;
               }
-              return;
-            }
-            const item = favs.find((x) => x.id === row.dataset.id);
-            if (item) handlePortraitPick(item);
+              const item = favs.find((x) => x.id === row.dataset.id);
+              if (item) handlePortraitPick(item);
+            });
           });
-        });
+        }
+        return;
       }
 
       let items;
-      if (q || activeCat) {
-        $('pRightListTitle').textContent = activeCat ? `${activeCat} 검색 결과` : '검색 결과';
+      if (q || selCat) {
+        $('pRightListTitle').textContent = selCat ? `${selCat} 검색 결과` : '검색 결과';
         $('pBtnClearRecent').style.display = 'none';
         if (APP_MODE) {
           // 앱 모드: 카카오가 돌려준 검색 결과를 그대로 전부 표시합니다.
@@ -4014,7 +4031,7 @@
           items = remotePlaces !== null ? remotePlaces : [];
         } else {
           items = SAMPLE_PLACES.filter((p) => {
-            const matchCat = !activeCat || p.cat === activeCat;
+            const matchCat = !selCat || p.cat === selCat;
             const sub = (p.sub || '').toLowerCase();
             const cat = (p.cat || '').toLowerCase();
             const matchQ = !q || p.name.toLowerCase().includes(q) || sub.includes(q) || cat.includes(q);
@@ -4032,7 +4049,7 @@
         destEl.innerHTML = `<div class="empty-msg">${(APP_MODE && remotePlaces === null) ? '검색 중…' : '일치하는 목적지가 없습니다'}</div>`;
         return;
       }
-      destEl.innerHTML = items.map((d) => portraitRowHTML(d, { showDel: (!q && !activeCat) })).join('');
+      destEl.innerHTML = items.map((d) => portraitRowHTML(d, { showDel: (!q && !selCat) })).join('');
       destEl.querySelectorAll('.dest-item').forEach((row) => {
         row.addEventListener('click', (e) => {
           const item = items.find((x) => x.id === row.dataset.id);
@@ -4057,6 +4074,12 @@
     }
 
     bindSearchInputEvents('pSearchInput', (composing) => {
+      // 검색어를 입력하기 시작하면 '즐겨찾기' 칩 선택을 풀고 검색 결과를 바로 보여 줍니다.
+      if ($('pSearchInput').value.trim().length > 0 && activeCat === '__fav__') {
+        activeCat = '';
+        $('pSearchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.toggle('active', false));
+        $('searchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.toggle('active', false));
+      }
       renderPortraitLists();
       if (composing) return;
       requestRemoteSearch($('pSearchInput').value.trim());
@@ -4083,6 +4106,17 @@
         activeCat = activeCat === cat ? '' : cat;
         $('pSearchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.toggle('active', c.dataset.cat === activeCat));
         $('searchChips').querySelectorAll('.cat-chip').forEach((c) => c.classList.toggle('active', c.dataset.cat === activeCat));
+        if (activeCat === '__fav__') {
+          // 즐겨찾기 목록 전환: 원격 검색을 보내지 않고 저장된 즐겨찾기만 표시합니다.
+          if ($('pSearchInput').value.trim().length > 0) {
+            $('pSearchInput').value = '';
+            remotePlaces = null;
+            requestRemoteSearch('');
+          }
+          renderPortraitLists();
+          renderSearchLists();
+          return;
+        }
         requestRemoteSearch(activeCat || $('pSearchInput').value.trim(), { immediate: true });
         renderPortraitLists();
         renderSearchLists();
